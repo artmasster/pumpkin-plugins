@@ -34,6 +34,10 @@ They are made by [MCSV](https://mcsv.me), a game server host, and run on its Pum
 
 > **Status:** pre-1.0, like Pumpkin itself. Built and tested against Pumpkin `0.2.2+26.3-26.60` (Minecraft 26.3). Every release passes unit tests, a headless test bot and a console test on the real server binary. Testing with real game clients has been limited so far, so expect rough edges and please report them.
 
+## Website
+
+**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** is the easier way to look through the plugins: type the name of a Paper plugin you used to find the one that covers it, filter by category, open any plugin for its details, commands and `pumpkin.toml` permissions, and download a single plugin or the whole set. The page is in English and Thai.
+
 ## Plugins
 
 | | Plugin | Stands in for | What it does | Main commands |

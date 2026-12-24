@@ -39,31 +39,35 @@
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
 
-<header class="top">
-  <a class="brand" href="#top" aria-label="Pumpkin Plugins">
-    <span class="brand-cube" aria-hidden="true"></span>
-    <span>pk<b>-plugin</b></span>
-  </a>
-  <nav class="top-links">
-    <a href="#plugins" data-i18n="nav_plugins">Plugins</a>
-    <a href="#releases" id="nav-dl"><span data-i18n="nav_dl">Download</span><i class="new-dot" aria-hidden="true"></i></a>
-    <a href="#install" data-i18n="nav_install">Install</a>
-    <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank">GitHub</a>
-    <div class="lang" id="lang" role="group" aria-label="Language"><button type="button" data-lang="en" lang="en" aria-pressed="true">EN</button><button type="button" data-lang="th" lang="th" aria-pressed="false">TH</button></div>
-  </nav>
+<header class="top" id="topbar">
+  <div class="top-in">
+    <a class="brand" href="#top" aria-label="Pumpkin Plugins">
+      <img class="brand-mark" src="favicon.svg" alt="" width="28" height="28">
+      <span>pk<b>-plugin</b></span>
+    </a>
+    <nav class="top-links" aria-label="Primary">
+      <a href="#plugins" data-i18n="nav_plugins">Plugins</a>
+      <a href="#releases" id="nav-dl"><span data-i18n="nav_dl">Download</span><i class="new-dot" aria-hidden="true"></i></a>
+      <a href="#install" data-i18n="nav_install">Install</a>
+      <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank">GitHub</a>
+      <div class="lang" id="lang" role="group" aria-label="Language"><button type="button" data-lang="en" lang="en" aria-pressed="true">EN</button><button type="button" data-lang="th" lang="th" aria-pressed="false">TH</button></div>
+    </nav>
+  </div>
 </header>
 
 <aside class="news" id="news" hidden aria-label="Release">
-  <span class="news-badge" data-i18n="news_new">New</span>
-  <span class="news-text"><b id="news-ver"></b> <span id="news-what"></span></span>
-  <a class="news-link" id="news-link" href="#releases" data-i18n="news_link">What's new</a>
-  <button class="news-close" id="news-close" type="button" aria-label="Close"></button>
+  <div class="news-in">
+    <span class="news-badge" data-i18n="news_new">New</span>
+    <span class="news-text"><b id="news-ver"></b> <span id="news-what"></span></span>
+    <a class="news-link" id="news-link" href="#releases" data-i18n="news_link">What's new</a>
+    <button class="news-close" id="news-close" type="button" aria-label="Close"></button>
+  </div>
 </aside>
 
 <main id="top">
   <section class="hero">
     <div class="hero-copy">
-      <p class="eyebrow reveal"><span class="dot"></span><span data-i18n="eyebrow">For Pumpkin 0.2.2 · Minecraft 26.3 · release 0.10.1</span></p>
+      <p class="eyebrow reveal"><span class="dot" aria-hidden="true"></span><span data-i18n="eyebrow">For Pumpkin 0.2.2 · Minecraft 26.3 · release 0.10.1</span></p>
       <h1 class="reveal">
         <span class="h1-top"><span data-i18n="h1a">We have</span><span class="count" id="count">37</span><span data-i18n="h1b">plugins</span></span>
         <span class="h1-line" data-i18n="h1c">for <em>PumpkinMC</em></span>
@@ -73,12 +77,24 @@
 
       <div class="cta reveal">
         <a class="btn btn-dl" id="hero-zip" href="#releases"><span class="dl-icon" aria-hidden="true"></span><span data-i18n="cta_zip">Download all</span> <b class="ver" id="hero-ver"></b></a>
-        <a class="btn btn-ghost" href="#releases" data-i18n="cta_history">Version history</a>
+        <a class="btn btn-ghost" href="#plugins" data-i18n="cta_browse">Browse plugins</a>
       </div>
 
       <form class="finder reveal" id="finder" autocomplete="off">
-        <label for="q" data-i18n="finder_label">What did you use on Paper?</label>
-        <input id="q" type="search" spellcheck="false" placeholder="LuckPerms, WorldEdit, EssentialsX…">
+        <div class="finder-head">
+          <label for="q" data-i18n="finder_label">What did you use on Paper?</label>
+          <div class="finder-samples" id="finder-samples" aria-label="Examples">
+            <button type="button" data-sample="LuckPerms">LuckPerms</button>
+            <button type="button" data-sample="WorldEdit">WorldEdit</button>
+            <button type="button" data-sample="CoreProtect">CoreProtect</button>
+            <button type="button" data-sample="MythicMobs">MythicMobs</button>
+            <button type="button" data-sample="ItemsAdder">ItemsAdder</button>
+          </div>
+        </div>
+        <div class="finder-box">
+          <svg class="finder-ic" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="M13.6 13.6 17.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="q" type="search" spellcheck="false" placeholder="LuckPerms, WorldEdit, EssentialsX…">
+        </div>
         <div class="finder-row">
           <span class="finder-arrow" aria-hidden="true">→</span>
           <output id="answer" for="q" data-i18n="finder_idle">Type a name to see what stands in for it</output>
@@ -86,25 +102,51 @@
       </form>
     </div>
 
-    <div class="console reveal" aria-hidden="true">
-      <div class="console-bar"><i></i><i></i><i></i><span>pumpkin · console</span></div>
-      <pre id="log"></pre>
+    <div class="console-wrap reveal">
+      <div class="console" aria-label="Pumpkin server startup log">
+        <div class="console-bar">
+          <span class="console-title"><span class="console-led" id="console-led" aria-hidden="true"></span><span>pumpkin · 0.2.2</span></span>
+          <span class="console-stat" id="console-stat">0/37</span>
+          <div class="console-acts">
+            <button type="button" class="console-btn" id="console-toggle" aria-pressed="false" data-i18n="console_pause">Pause</button>
+            <button type="button" class="console-btn" id="console-replay" data-i18n="console_replay">Replay</button>
+          </div>
+        </div>
+        <div class="console-body" id="log"></div>
+        <div class="console-foot">
+          <span class="console-hint" data-i18n="console_hint">Click any plugin name in the log to inspect it</span>
+          <span class="console-cursor" aria-hidden="true"></span>
+        </div>
+      </div>
     </div>
   </section>
 
-  <div class="ticker" aria-hidden="true"><div class="ticker-run" id="ticker"></div></div>
+  <div class="ticker" id="ticker-wrap" aria-label="Plugin showcase"><div class="ticker-run" id="ticker"></div></div>
 
   <section class="shelf" id="plugins">
     <div class="shelf-head">
-      <h2 data-i18n="shelf_title">One at a time</h2>
-      <div class="chips" id="chips" role="tablist"></div>
+      <div class="shelf-titles">
+        <h2 data-i18n="shelf_title">One at a time</h2>
+        <p class="shelf-sub" id="shelf-count"></p>
+      </div>
+      <div class="shelf-search">
+        <svg class="finder-ic" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="M13.6 13.6 17.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input id="shelf-q" type="search" spellcheck="false" autocomplete="off" placeholder="Filter by name, command or Paper plugin…">
+      </div>
     </div>
+    <div class="chips" id="chips" role="tablist"></div>
     <div class="grid" id="grid"></div>
-    <p class="none" id="none" hidden data-i18n="none">Nothing matches that</p>
+    <div class="none" id="none" hidden>
+      <p data-i18n="none">Nothing matches that</p>
+      <button type="button" class="btn btn-ghost btn-sm" id="none-reset" data-i18n="none_reset">Show all plugins</button>
+    </div>
   </section>
 
   <section class="releases" id="releases">
-    <h2 data-i18n="rel_title">Downloads and version history</h2>
+    <div class="sec-head">
+      <h2 data-i18n="rel_title">Downloads and version history</h2>
+      <p class="sec-sub" data-i18n="rel_sub">Grab the whole pack in one zip or open any plugin card for a single file.</p>
+    </div>
     <div class="rel-wrap">
       <article class="latest">
         <div class="latest-head">
@@ -113,6 +155,11 @@
         </div>
         <p class="latest-ver" id="latest-ver"></p>
         <p class="latest-text" id="latest-text"></p>
+        <div class="latest-facts">
+          <span><b id="fact-count">37</b> <span data-i18n="fact_plugins">plugins</span></span>
+          <span><b id="fact-size"></b> <span data-i18n="fact_zip">full zip</span></span>
+          <span><b>MIT</b> <span data-i18n="fact_license">open source</span></span>
+        </div>
         <div class="latest-btns">
           <a class="btn btn-dl" id="latest-zip" href="#"><span class="dl-icon" aria-hidden="true"></span><span data-i18n="rel_zip">Download all (.zip)</span> <small class="size" id="latest-zip-size"></small></a>
           <a class="btn btn-ghost" id="latest-gh" href="#" rel="noopener" target="_blank" data-i18n="rel_github">Release page on GitHub</a>
@@ -120,13 +167,18 @@
         <p class="follow"><span class="follow-bell" aria-hidden="true"></span><span data-i18n="follow">Get told about new releases:</span> <a href="https://github.com/artmasster/pumpkin-plugins/releases.atom" rel="noopener" target="_blank">RSS</a> · <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank" data-i18n="follow_gh">Watch → Releases on GitHub</a></p>
         <p class="latest-note" data-i18n="rel_note">The zip holds every plugin file, a pumpkin.toml example that grants every permission, and SHA256SUMS. Needs Pumpkin 0.2.2+26.3-26.60. Pregen is for Linux x86-64 only. Each plugin's card also has its own download.</p>
       </article>
-      <ol class="timeline" id="timeline"></ol>
+      <div class="timeline-col">
+        <ol class="timeline" id="timeline"></ol>
+        <button class="more-rel" id="more-rel" type="button" data-i18n="rel_more">Show all older releases</button>
+      </div>
     </div>
-    <button class="more-rel" id="more-rel" type="button" data-i18n="rel_more">Show all older releases</button>
   </section>
 
   <section class="install" id="install">
-    <h2 data-i18n="install_title">Two ways to install</h2>
+    <div class="sec-head">
+      <h2 data-i18n="install_title">Two ways to install</h2>
+      <p class="sec-sub" data-i18n="install_sub">Same Rust plugins either way: automatic in the MCSV panel, or drop into any Pumpkin server.</p>
+    </div>
     <div class="ways">
       <article class="way way-mcsv">
         <span class="way-tag" data-i18n="way1_tag">Servers hosted at MCSV</span>
@@ -138,7 +190,7 @@
         </ol>
         <a class="btn" href="https://mcsv.me" rel="noopener" target="_blank" data-i18n="way1_btn">Rent a Pumpkin server at MCSV</a>
       </article>
-      <article class="way">
+      <article class="way way-self">
         <span class="way-tag" data-i18n="way2_tag">Your own Pumpkin server</span>
         <h3 data-i18n="way2_title">Download and drop in</h3>
         <ol>
@@ -153,23 +205,59 @@
 </main>
 
 <footer class="foot">
-  <p><span data-i18n="foot_a">Made by</span> <a href="https://mcsv.me" rel="noopener" target="_blank">MCSV</a> · <span data-i18n="foot_b">open source under MIT</span> · <a href="https://github.com/Pumpkin-MC/Pumpkin" rel="noopener" target="_blank">Pumpkin</a></p>
-  <p class="foot-small" data-i18n="foot_c">Names such as LuckPerms or WorldEdit belong to their own projects. They are named only to say which job each plugin does; there is no affiliation.</p>
+  <div class="foot-in">
+    <div class="foot-row">
+      <a class="brand brand-sm" href="#top" aria-label="Pumpkin Plugins">
+        <img class="brand-mark" src="favicon.svg" alt="" width="24" height="24">
+        <span>pk<b>-plugin</b></span>
+      </a>
+      <p class="foot-links"><span data-i18n="foot_a">Made by</span> <a href="https://mcsv.me" rel="noopener" target="_blank">MCSV</a> · <span data-i18n="foot_b">open source under MIT</span> · <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank">GitHub</a> · <a href="https://github.com/Pumpkin-MC/Pumpkin" rel="noopener" target="_blank">Pumpkin</a></p>
+    </div>
+    <p class="foot-small" data-i18n="foot_c">Names such as LuckPerms or WorldEdit belong to their own projects. They are named only to say which job each plugin does; there is no affiliation.</p>
+  </div>
 </footer>
 
 <dialog id="sheet" aria-labelledby="sheet-name">
-  <button class="sheet-close" id="sheet-close" type="button" aria-label="Close"></button>
-  <div class="sheet-art"><img id="sheet-img" alt="" width="176" height="176"><span class="sheet-glow" aria-hidden="true"></span></div>
-  <div class="sheet-body">
-    <p class="sheet-rep"><span data-i18n="rep">Stands in for</span> <b id="sheet-rep"></b></p>
-    <h2 id="sheet-name"></h2>
-    <p class="sheet-text" id="sheet-text"></p>
-    <h3 data-i18n="cmds">Main commands</h3>
-    <div class="cmds" id="sheet-cmds"></div>
-    <h3 id="sheet-toml-title" data-i18n="toml">Permissions in pumpkin.toml</h3>
-    <button class="toml" id="sheet-toml" type="button"><code id="sheet-toml-code"></code><span class="copy-hint" data-i18n="copy">Click to copy</span></button>
-    <a class="btn btn-dl sheet-dl" id="sheet-dl" href="#"><span class="dl-icon" aria-hidden="true"></span><span id="sheet-dl-text"></span> <small class="size" id="sheet-dl-size"></small></a>
-    <p class="sheet-meta" id="sheet-meta"></p>
+  <div class="sheet-shell">
+    <div class="sheet-bar">
+      <div class="sheet-nav">
+        <button class="sheet-step" id="sheet-prev" type="button" aria-label="Previous plugin">←</button>
+        <span class="sheet-pos" id="sheet-pos">1 / 37</span>
+        <button class="sheet-step" id="sheet-next" type="button" aria-label="Next plugin">→</button>
+      </div>
+      <button class="sheet-close" id="sheet-close" type="button" aria-label="Close"></button>
+    </div>
+    <div class="sheet-grid">
+      <div class="sheet-art">
+        <div class="sheet-pedestal">
+          <img id="sheet-img" alt="" width="176" height="176">
+        </div>
+        <div class="sheet-pills">
+          <span class="badge" id="sheet-kind">WASM</span>
+          <span class="sheet-cat" id="sheet-cat"></span>
+        </div>
+      </div>
+      <div class="sheet-body">
+        <p class="sheet-rep"><span data-i18n="rep">Stands in for</span> <b id="sheet-rep"></b></p>
+        <h2 id="sheet-name"></h2>
+        <p class="sheet-text" id="sheet-text"></p>
+        <div class="sheet-rel" id="sheet-rel" hidden>
+          <span class="sheet-rel-label" data-i18n="works_with">Works with</span>
+          <div class="sheet-rel-list" id="sheet-rel-list"></div>
+        </div>
+        <h3 data-i18n="cmds">Main commands</h3>
+        <div class="cmds" id="sheet-cmds"></div>
+        <h3 id="sheet-toml-title" data-i18n="toml">Permissions in pumpkin.toml</h3>
+        <button class="toml" id="sheet-toml" type="button">
+          <span class="toml-head"><span class="toml-file">pumpkin.toml</span><span class="copy-hint" id="sheet-copy-hint" data-i18n="copy">Click to copy</span></span>
+          <code id="sheet-toml-code"></code>
+        </button>
+        <div class="sheet-foot">
+          <a class="btn btn-dl sheet-dl" id="sheet-dl" href="#"><span class="dl-icon" aria-hidden="true"></span><span id="sheet-dl-text"></span> <small class="size" id="sheet-dl-size"></small></a>
+          <p class="sheet-meta" id="sheet-meta"></p>
+        </div>
+      </div>
+    </div>
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

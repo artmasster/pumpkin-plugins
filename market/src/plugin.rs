@@ -199,6 +199,10 @@ fn buy(st: &mut State, server: &Server, p: &Player, id: u64) {
         c::tell(p, &msg(th, "&cเซิร์ฟนี้ไม่มีไอเท็มนี้แล้ว", "&cThis server has no such item any more"));
         return;
     };
+    let Some(payout) = st.cfg.payout(l.price) else {
+        c::tell(p, &msg(th, "&cตรวจสอบราคาและภาษีตลาด", "&cCheck the market price and sales tax"));
+        return;
+    };
     match c::game::money::withdraw(&p.get_name(), l.price) {
         Some(Ok(_)) => {}
         Some(Err(have)) => {
@@ -215,7 +219,6 @@ fn buy(st: &mut State, server: &Server, p: &Player, id: u64) {
         // Checked above; never lose what was paid for
         st.book.boxes.entry(me.clone()).or_default().push(Boxed { item: l.item.clone(), count: l.count });
     }
-    let payout = st.cfg.payout(l.price);
     if c::game::money::deposit(&l.seller_name, payout).is_none() {
         st.book.owe(&l.seller, &l.seller_name, payout);
     }
@@ -309,7 +312,12 @@ fn sell(st: &mut State, p: &Player, price: f64, count: Option<u8>) -> String {
     let (Some(stack), Some(text)) = (held, text) else { return String::new() };
     let have = stack.get_count();
     let n = count.unwrap_or(have).clamp(1, have);
-    let fee = st.cfg.fee(price);
+    let Some(price) = defs::listing_price(price) else {
+        return msg(th, "&cราคาขายไม่ถูกต้อง", "&cInvalid listing price");
+    };
+    let (Some(fee), Some(_)) = (st.cfg.fee(price), st.cfg.payout(price)) else {
+        return msg(th, "&cตรวจสอบค่าลงขายและภาษีตลาด", "&cCheck the market fee and sales tax");
+    };
     if fee > 0.0 {
         match c::game::money::withdraw(&p.get_name(), fee) {
             Some(Ok(_)) => {}

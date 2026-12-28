@@ -68,13 +68,52 @@ impl Config {
     }
 
     /// What listing costs, and what the seller gets when it sells.
-    pub fn fee(&self, price: f64) -> f64 {
-        round2(price * self.listing_fee)
+    pub fn fee(&self, price: f64) -> Option<f64> {
+        market_amount(price, self.listing_fee, false)
     }
 
-    pub fn payout(&self, price: f64) -> f64 {
-        round2(price * (1.0 - self.sales_tax))
+    pub fn payout(&self, price: f64) -> Option<f64> {
+        market_amount(price, self.sales_tax, true)
     }
+}
+
+// Convert only at the legacy f64 boundary. Rate fractions with >18 digits fail closed.
+// Prices are first normalized to the same cents used to store the listing.
+fn decimal_units(value: f64, places: u32, round: bool) -> Option<u64> {
+    if !value.is_finite() || value < 0.0 { return None; }
+    if value == 0.0 { return Some(0); }
+    let repr = value.to_string();
+    let (whole, fraction) = repr.split_once('.').unwrap_or((&repr, ""));
+    let keep = places as usize;
+    let digits = &fraction[..fraction.len().min(keep)];
+    let discarded = fraction.get(keep..).unwrap_or("");
+    if !round && discarded.bytes().any(|b| b != b'0') { return None; }
+    let extra = u64::from(round && discarded.as_bytes().first().is_some_and(|c| *c >= b'5'));
+    let frac = if digits.is_empty() { 0 } else { digits.parse::<u64>().ok()? };
+    whole.parse::<u64>().ok()?.checked_mul(10u64.pow(places))?
+        .checked_add(frac.checked_mul(10u64.pow(places - digits.len() as u32))?)?
+        .checked_add(extra)
+}
+
+fn market_cents(price: u64, rate: u64, payout: bool) -> Option<u64> {
+    if price > 1_000_000_000_000_000 || rate > 500_000_000_000_000_000 { return None; }
+    let factor = if payout { 1_000_000_000_000_000_000u64 - rate } else { rate };
+    let raw = price as u128 * factor as u128;
+    Some(((raw + 500_000_000_000_000_000) / 1_000_000_000_000_000_000) as u64)
+}
+
+fn price_cents(price: f64) -> Option<u64> {
+    if !(0.01..=10_000_000_000_000.0).contains(&price) { return None; }
+    decimal_units(price, 2, true)
+}
+
+pub fn listing_price(price: f64) -> Option<f64> {
+    Some(price_cents(price)? as f64 / 100.0)
+}
+
+fn market_amount(price: f64, rate: f64, payout: bool) -> Option<f64> {
+    let amount = market_cents(price_cents(price)?, decimal_units(rate, 18, false)?, payout)?;
+    Some(amount as f64 / 100.0)
 }
 
 pub fn round2(n: f64) -> f64 {
@@ -207,8 +246,14 @@ mod tests {
     #[test]
     fn money_and_cuts() {
         let cfg = Config { listing_fee: 0.02, sales_tax: 0.05, ..Config::default() };
-        assert_eq!(cfg.fee(1000.0), 20.0);
-        assert_eq!(cfg.payout(1000.0), 950.0);
+        assert_eq!(cfg.fee(1000.0), Some(20.0));
+        assert_eq!(cfg.payout(1000.0), Some(950.0));
+        assert_eq!(cfg.payout(1.30), Some(1.24));
+        assert_eq!(cfg.fee(7.25), Some(0.15));
+        assert_eq!(listing_price(1.005), Some(1.01));
+        assert_eq!(cfg.payout(f64::NAN), None);
+        assert_eq!(market_amount(1.0, 1e-19, false), None);
+        assert_eq!(cfg.payout(1e13), Some(9.5e12));
         assert_eq!(cfg.money(1234567.5), "$1,234,567.50");
         assert_eq!(cfg.money(12.0), "$12");
         let mut book = Book::default();

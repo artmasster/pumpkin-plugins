@@ -55,21 +55,12 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Rules, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Rules, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let path = c::data_path("rewards.toml");
-    if !path.exists() {
-        let _ = std::fs::write(&path, defs::EXAMPLE);
-    }
-    let rules = match std::fs::read_to_string(&path) {
-        Ok(text) => defs::parse(&text, &mut notes),
-        Err(_) => {
-            notes.push(Note::new("rewards.toml", "อ่านไฟล์ไม่ได้", "cannot be read"));
-            Rules::default()
-        }
-    };
-    (cfg, rules, notes)
+    let table = c::files::read_table(&c::data_path("rewards.toml"), defs::EXAMPLE)?;
+    let rules = defs::from_table(table, &mut notes);
+    Ok((cfg, rules, notes))
 }
 
 fn reward_name(r: &Reward, th: bool) -> String {
@@ -89,22 +80,13 @@ fn reward_name(r: &Reward, th: bool) -> String {
     parts.join(" + ")
 }
 
-/// Give a reward. False when it gives items and there is no room (nothing is given then).
-fn give(st: &mut State, p: &Player, r: &Reward) -> bool {
-    if r.item.is_some() && c::game::empty_slots(p) == 0 {
-        return false;
-    }
+/// Mark a claim complete only after both inventory and balance changes succeed.
+fn give(st: &mut State, p: &Player, r: &Reward) -> Result<(), c::game::DeliveryError> {
+    let item = r.item.as_deref().map(|id| (id, r.count));
+    c::game::exchange(p, &[], item.as_slice(), r.money)?;
     let name = p.get_name();
-    if let Some(item) = &r.item
-        && !c::game::give_item(p, item, r.count)
-    {
-        c::log_info(&format!("could not give {item} x{} to {name} (CustomItems did not answer)", r.count));
-    }
-    if r.money > 0.0 && c::game::money::deposit(&name, r.money).is_none() {
-        c::log_info(&format!("could not pay {} to {name} (Basics did not answer)", r.money));
-    }
     st.after.extend(r.commands.iter().map(|cmd| cmd.replace("{player}", &name)));
-    true
+    Ok(())
 }
 
 fn record<'a>(st: &'a mut State, p: &Player) -> &'a mut Record {
@@ -122,16 +104,17 @@ fn claim(st: &mut State, p: &Player) -> String {
     let days = st.rules.days.len();
     let rec = record(st, p).clone();
     let Today::Open(n) = defs::today(&st.cfg, &rec, days, now) else {
-        return msg(th, &format!("&7รับของวันนี้แล้ว รับได้อีกในอีก {} ชม.", st.cfg.until_tomorrow(now) / 3600 + 1), &format!("&7Claimed today; the next one in {}h", st.cfg.until_tomorrow(now) / 3600 + 1));
+        let wait = c::hms(st.cfg.until_tomorrow(now));
+        return msg(th, &format!("&7รับรางวัลวันนี้แล้ว รับครั้งถัดไปได้ใน {wait}"), &format!("&7Already claimed today. Next reward in {wait}"));
     };
     let r = st.rules.days[(n as usize - 1).min(days - 1)].clone();
-    if !give(st, p, &r) {
-        return msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first");
+    if let Err(e) = give(st, p, &r) {
+        return format!("{P}{}", e.message(th));
     }
     let mut rec = rec;
     defs::claim(&st.cfg, &mut rec, days, now);
     st.players.insert(c::game::key(p), rec);
-    st.dirty = true;
+    st.dirty = !c::save_json(FILE, &st.players);
     p.play_custom_sound("minecraft:entity.player.levelup", SoundCategory::Players, 0.6, 1.3);
     msg(th, &format!("&aรางวัลวันที่ {n}: &f{}", reward_name(&r, th)), &format!("&aDay {n}: &f{}", reward_name(&r, th)))
 }
@@ -183,7 +166,8 @@ fn count_minute(st: &mut State, server: &Server) {
             let t = st.rules.playtime[i].clone();
             let mut given = 0;
             for _ in 0..times.min(10) {
-                if !give(st, &p, &t.reward) {
+                if let Err(e) = give(st, &p, &t.reward) {
+                    c::action_bar(&p, &format!("{P}{}", e.message(th)));
                     break;
                 }
                 given += 1;
@@ -191,8 +175,6 @@ fn count_minute(st: &mut State, server: &Server) {
             if given > 0 {
                 *record(st, &p).given.entry(t.id.clone()).or_default() += given;
                 c::tell(&p, &msg(th, &format!("&aรางวัลเวลาเล่น: &f{}", reward_name(&t.reward, th)), &format!("&aPlaytime reward: &f{}", reward_name(&t.reward, th))));
-            } else {
-                c::action_bar(&p, &msg(th, "&cมีรางวัลเวลาเล่นรออยู่ แต่กระเป๋าเต็ม", "&cA playtime reward is waiting: your inventory is full"));
             }
         }
     }
@@ -305,7 +287,10 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
             out
         }
         Some("reload") if admin => {
-            let (cfg, rules, notes) = load();
+            let (cfg, rules, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             (st.cfg, st.rules, st.notes) = (cfg, rules, notes);
             let mut out = vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} วัน, รางวัลเวลาเล่น {} อย่าง", st.rules.days.len(), st.rules.playtime.len()), &format!("&aRead again: {} day(s), {} playtime reward(s)", st.rules.days.len(), st.rules.playtime.len()))];
             out.extend(st.notes.iter().take(20).map(|n| format!("&6! &7{}", n.text(th))));
@@ -373,8 +358,8 @@ impl Plugin for Rewards {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Claim rewards".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage rewards".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, rules, notes) = load();
-        let players: HashMap<String, Record> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, rules, notes) = load()?;
+        let players: HashMap<String, Record> = c::load_state(FILE)?;
         c::log_info(&format!("{} day(s), {} playtime reward(s){}", rules.days.len(), rules.playtime.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/daily reload)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, rules, notes, players, wins: HashSet::new(), claims: Vec::new(), joins: Vec::new(), after: Vec::new(), tick: 0, dirty: false });
         let cmd = Command::new(&["daily".to_owned(), NS.to_owned()], "Rewards").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));

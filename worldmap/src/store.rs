@@ -100,14 +100,11 @@ pub fn locate(cx: i32, cz: i32) -> ((i32, i32), (usize, usize)) {
     ((cx.div_euclid(n), cz.div_euclid(n)), (cx.rem_euclid(n) as usize, cz.rem_euclid(n) as usize))
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
-}
+#[path = "../../common/src/atomic.rs"]
+mod atomic;
+#[path = "../../common/src/json.rs"]
+mod json;
+pub use atomic::write_atomic;
 
 pub struct Store {
     root: PathBuf,
@@ -117,6 +114,8 @@ pub struct Store {
     tiles: HashMap<Key, Tile>,
     clock: u64,
     index_dirty: bool,
+    index_retry: u64,
+    tile_retry: u64,
     /// Tiles written and tiles that could not be written, since the start.
     pub saved: u64,
     pub failed: u64,
@@ -124,7 +123,7 @@ pub struct Store {
 
 impl Store {
     /// Open the map under `root` (the plugin data folder), reading `index.json` if there is one.
-    pub fn open(root: &Path, plugin: &str, max_tiles: usize) -> Store {
+    pub fn open(root: &Path, plugin: &str, max_tiles: usize) -> Result<Store, String> {
         let mut store = Store {
             root: root.to_path_buf(),
             plugin: plugin.to_owned(),
@@ -133,21 +132,25 @@ impl Store {
             tiles: HashMap::new(),
             clock: 0,
             index_dirty: false,
+            index_retry: 0,
+            tile_retry: 0,
             saved: 0,
             failed: 0,
         };
-        let disk = std::fs::read_to_string(root.join("index.json")).ok().and_then(|t| serde_json::from_str::<IndexDisk>(&t).ok());
-        if let Some(disk) = disk {
+        if let Some(disk) = json::read::<IndexDisk>(&root.join("index.json"))? {
+            if disk.v != 1 || disk.tile_chunks != CHUNKS as u32 || disk.tile_px != SIZE as u32 || disk.band_rows != BAND_ROWS as u32 {
+                return Err("WorldMap index.json uses an incompatible tile format".into());
+            }
             for d in disk.dimensions {
                 if !valid_dir(&d.dir) || store.dims.iter().any(|x| x.name == d.name || x.dir == d.dir) || store.dims.len() >= 250 {
-                    continue;
+                    return Err("WorldMap index.json contains conflicting dimensions".into());
                 }
                 let dir = d.dir.clone();
                 let tiles = d.tiles.into_iter().map(|t| ((t.x, t.z), TileMeta { file: tile_file(&dir, t.x, t.z), ..t })).collect();
                 store.dims.push(Dim { name: d.name, dir: d.dir, spawn: d.spawn, min_y: d.min_y, tiles });
             }
         }
-        store
+        Ok(store)
     }
 
     /// Number of the dimension `name`, added to the index when new. `None` when the folder name
@@ -208,7 +211,7 @@ impl Store {
 
     /// The tile `key`, read from disk or new, counted as just used. Drops the least recently used
     /// tile when there are more than `max_tiles`.
-    pub fn tile(&mut self, key: Key, now: u64) -> &mut Tile {
+    pub fn tile(&mut self, key: Key, now: u64) -> Option<&mut Tile> {
         self.clock += 1;
         if !self.tiles.contains_key(&key) {
             while self.tiles.len() >= self.max_tiles {
@@ -216,19 +219,27 @@ impl Store {
                 // tried and was worse: under pressure tiles are saved within seconds, so the "clean"
                 // one was often the tile being drawn into, and it had to be read back at once.)
                 let Some(old) = self.tiles.iter().min_by_key(|(_, t)| t.used).map(|(k, _)| *k) else { break };
-                if self.tiles.get(&old).is_some_and(|t| t.dirty) {
-                    self.save(old, now);
+                if self.tiles.get(&old).is_some_and(|t| t.dirty) && (now < self.tile_retry || !self.save(old, now)) {
+                    // Do not evict the only copy of a modified tile.
+                    return None;
                 }
                 self.tiles.remove(&old);
             }
-            let known = self.dims.get(key.0 as usize).is_some_and(|d| d.tiles.contains_key(&(key.1, key.2)));
-            let tile = if known { self.path(key).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| Tile::from_json(&t)) } else { None };
+            let path = self.path(key)?;
+            let tile = match std::fs::read_to_string(path) {
+                Ok(text) => Tile::from_json(&text),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => {
+                    self.failed += 1;
+                    return None;
+                }
+            };
             self.tiles.insert(key, tile.unwrap_or_default());
         }
         let clock = self.clock;
         let tile = self.tiles.get_mut(&key).expect("just inserted");
         tile.used = clock;
-        tile
+        Some(tile)
     }
 
     /// When chunk (`cx`, `cz`) of dimension `dim` was last rendered (Unix seconds, 0 = never).
@@ -245,7 +256,7 @@ impl Store {
         if !self.dims.get(dim as usize).is_some_and(|d| d.tiles.contains_key(&(tx, tz))) {
             return 0;
         }
-        self.tile(key, now).chunk_time(lx, lz)
+        self.tile(key, now).map_or(0, |tile| tile.chunk_time(lx, lz))
     }
 
     /// Chunks and tiles of a dimension as they are now, counting what is not saved yet.
@@ -277,10 +288,12 @@ impl Store {
         if write_atomic(&path, json.as_bytes()).is_err() {
             // Keep the changes and try again later, but not on every tick
             tile.dirty_since = now;
+            self.tile_retry = now.saturating_add(SAVE_SOON_SECS);
             self.failed += 1;
             return false;
         }
         tile.dirty = false;
+        self.tile_retry = 0;
         self.saved += 1;
         let dim = &mut self.dims[key.0 as usize];
         let file = tile_file(&dim.dir, key.1, key.2);
@@ -295,7 +308,7 @@ impl Store {
     pub fn flush_step(&mut self, now: u64, everything: bool) -> bool {
         // With the memory full, save sooner: the next tile to be dropped should not have to be written first
         let wait = if self.tiles.len() >= self.max_tiles { SAVE_SOON_SECS } else { SAVE_AFTER_SECS };
-        let due = self.tiles.iter().filter(|(_, t)| t.dirty && (everything || now.saturating_sub(t.dirty_since) >= wait)).min_by_key(|(_, t)| t.dirty_since).map(|(k, _)| *k);
+        let due = self.tiles.iter().filter(|(_, t)| t.dirty && (everything || (now >= self.tile_retry && now.saturating_sub(t.dirty_since) >= wait))).min_by_key(|(_, t)| t.dirty_since).map(|(k, _)| *k);
         if let Some(key) = due {
             let tile = self.tiles.get_mut(&key).expect("key from the map");
             if tile.stale_bands() > 0 {
@@ -305,7 +318,7 @@ impl Store {
             }
             return true;
         }
-        if self.index_dirty {
+        if self.index_dirty && (everything || now >= self.index_retry) {
             self.write_index(now);
             return true;
         }
@@ -313,7 +326,7 @@ impl Store {
     }
 
     /// Write everything that has changes (shutdown).
-    pub fn flush_all(&mut self, now: u64) {
+    pub fn flush_all(&mut self, now: u64) -> bool {
         let keys: Vec<Key> = self.tiles.iter().filter(|(_, t)| t.dirty).map(|(k, _)| *k).collect();
         for key in keys {
             self.save(key, now);
@@ -321,6 +334,7 @@ impl Store {
         if self.index_dirty {
             self.write_index(now);
         }
+        !self.index_dirty && self.dirty_tiles() == 0
     }
 
     pub fn write_index(&mut self, now: u64) -> bool {
@@ -339,8 +353,9 @@ impl Store {
                 .collect(),
         };
         let ok = serde_json::to_vec(&disk).is_ok_and(|bytes| write_atomic(&self.root.join("index.json"), &bytes).is_ok());
-        // A failed write is not retried every tick: the next saved tile asks again
-        self.index_dirty = false;
+        self.index_dirty = !ok;
+        self.index_retry = if ok { 0 } else { now.saturating_add(SAVE_AFTER_SECS) };
+        if !ok { self.failed += 1; }
         ok
     }
 
@@ -388,7 +403,7 @@ mod tests {
     #[test]
     fn the_map_survives_a_restart() {
         let root = temp("restart");
-        let mut s = Store::open(&root, "1.0.0", 8);
+        let mut s = Store::open(&root, "1.0.0", 8).unwrap();
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
         assert_eq!(s.dim_id("minecraft:overworld", "overworld"), Some(d));
         assert_eq!(s.dim_id("minecraft:other", "overworld"), None);
@@ -400,7 +415,7 @@ mod tests {
         assert!(s.flush_step(100, false));
         assert!(!s.flush_step(100, false));
         let ((tx, tz), (lx, lz)) = locate(-40, 3);
-        assert!(s.tile((d, tx, tz), 100).set_chunk(lx, lz, &[35; 256], 100));
+        assert!(s.tile((d, tx, tz), 100).unwrap().set_chunk(lx, lz, &[35; 256], 100));
         assert_eq!(s.chunk_time(d, -40, 3, 100), 100);
         assert_eq!(s.dirty_tiles(), 1);
         assert_eq!(s.mapped(d), (1, 1), "a chunk counts before it is saved");
@@ -418,13 +433,13 @@ mod tests {
         assert_eq!(s.dims[0].chunks(), 1);
         assert!(s.disk_bytes() > 100);
 
-        let mut s = Store::open(&root, "1.0.0", 8);
+        let mut s = Store::open(&root, "1.0.0", 8).unwrap();
         assert_eq!(s.dims.len(), 1);
         assert_eq!(s.dims[0].spawn, [10, 70, -20]);
         assert_eq!(s.dims[0].chunks(), 1);
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
         assert_eq!(s.chunk_time(d, -40, 3, 500), 100);
-        assert_eq!(s.tile((d, tx, tz), 500).chunk_pixels(lx, lz), [35; 256]);
+        assert_eq!(s.tile((d, tx, tz), 500).unwrap().chunk_pixels(lx, lz), [35; 256]);
         let index: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("index.json")).unwrap()).unwrap();
         assert_eq!(index["tile_px"], 512);
         assert_eq!(index["palette"].as_str().unwrap().len(), 1536);
@@ -433,12 +448,35 @@ mod tests {
     }
 
     #[test]
+    fn failed_eviction_retains_pixels_and_index_retries_without_new_draws() {
+        let root = temp("retry");
+        let mut s = Store::open(&root, "1.0.0", 1).unwrap();
+        let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
+        s.tile((d, 0, 0), 10).unwrap().set_chunk(0, 0, &[55; 256], 10);
+        std::fs::write(root.join("tiles"), "busy").unwrap();
+        assert!(s.tile((d, 1, 0), 10).is_none());
+        assert_eq!(s.in_memory(), 1);
+        assert_eq!(s.dirty_tiles(), 1);
+        assert_eq!(s.tile((d, 0, 0), 11).unwrap().pixel(0, 0), 55);
+        std::fs::remove_file(root.join("tiles")).unwrap();
+        std::fs::create_dir(root.join("index.json")).unwrap();
+        assert!(!s.flush_all(20));
+        assert!(!s.flush_step(21, false));
+        std::fs::remove_dir(root.join("index.json")).unwrap();
+        assert!(s.flush_step(20 + SAVE_AFTER_SECS, false));
+        let mut back = Store::open(&root, "1.0.0", 1).unwrap();
+        assert_eq!(back.chunk_time(d, 0, 0, 50), 10);
+        std::fs::write(root.join("index.json"), "{").unwrap();
+        assert!(Store::open(&root, "1.0.0", 1).is_err());
+    }
+
+    #[test]
     fn memory_is_bounded_and_evicted_tiles_are_saved() {
         let root = temp("lru");
-        let mut s = Store::open(&root, "1.0.0", 3);
+        let mut s = Store::open(&root, "1.0.0", 3).unwrap();
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
         for tx in 0..10 {
-            s.tile((d, tx, 0), 50).set_chunk(0, 0, &[(3 + tx) as u8; 256], 50);
+            s.tile((d, tx, 0), 50).unwrap().set_chunk(0, 0, &[(3 + tx) as u8; 256], 50);
             assert!(s.in_memory() <= 3);
         }
         assert_eq!(s.in_memory(), 3);
@@ -448,15 +486,15 @@ mod tests {
         }
         assert!(!root.join("tiles/overworld/9_0.json").exists());
         // Using a tile keeps it: touch 7, then load two more; 8 and 9 go, 7 stays
-        s.tile((d, 7, 0), 60);
-        s.tile((d, 20, 0), 60);
-        s.tile((d, 21, 0), 60);
+        s.tile((d, 7, 0), 60).unwrap();
+        s.tile((d, 20, 0), 60).unwrap();
+        s.tile((d, 21, 0), 60).unwrap();
         assert!(root.join("tiles/overworld/8_0.json").is_file());
         assert!(root.join("tiles/overworld/9_0.json").is_file());
         assert!(!root.join("tiles/overworld/7_0.json").exists());
         assert_eq!(s.in_memory(), 3);
         // An evicted tile comes back from disk with its picture
-        assert_eq!(s.tile((d, 2, 0), 70).pixel(0, 0), 5);
+        assert_eq!(s.tile((d, 2, 0), 70).unwrap().pixel(0, 0), 5);
         assert_eq!(s.chunk_time(d, 2 * 32, 0, 70), 50);
         s.flush_all(80);
         assert!(root.join("tiles/overworld/7_0.json").is_file());
@@ -469,12 +507,12 @@ mod tests {
     #[test]
     fn a_full_memory_saves_sooner() {
         let root = temp("soon");
-        let mut s = Store::open(&root, "1.0.0", 2);
+        let mut s = Store::open(&root, "1.0.0", 2).unwrap();
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
         while s.flush_step(100, false) {}
-        s.tile((d, 0, 0), 100).set_chunk(0, 0, &[9; 256], 100);
+        s.tile((d, 0, 0), 100).unwrap().set_chunk(0, 0, &[9; 256], 100);
         assert!(!s.flush_step(100 + SAVE_SOON_SECS, false), "room left: no hurry");
-        s.tile((d, 1, 0), 100).set_chunk(0, 0, &[9; 256], 100);
+        s.tile((d, 1, 0), 100).unwrap().set_chunk(0, 0, &[9; 256], 100);
         assert!(s.flush_step(100 + SAVE_SOON_SECS, false), "full: save now");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -482,15 +520,15 @@ mod tests {
     #[test]
     fn a_lost_index_is_rebuilt_from_the_tiles() {
         let root = temp("rebuild");
-        let mut s = Store::open(&root, "1.0.0", 4);
+        let mut s = Store::open(&root, "1.0.0", 4).unwrap();
         let d = s.dim_id("minecraft:the_nether", "the_nether").unwrap();
-        s.tile((d, 1, -1), 10).set_chunk(3, 3, &[40; 256], 10);
-        s.tile((d, 1, -1), 10).set_chunk(4, 3, &[41; 256], 12);
+        s.tile((d, 1, -1), 10).unwrap().set_chunk(3, 3, &[40; 256], 10);
+        s.tile((d, 1, -1), 10).unwrap().set_chunk(4, 3, &[41; 256], 12);
         s.flush_all(20);
         std::fs::remove_file(root.join("index.json")).unwrap();
         std::fs::write(root.join("tiles/the_nether/junk.json"), "{}").unwrap();
         std::fs::write(root.join("tiles/the_nether/5_5.json"), "not a tile").unwrap();
-        let mut s = Store::open(&root, "1.0.0", 4);
+        let mut s = Store::open(&root, "1.0.0", 4).unwrap();
         assert!(s.dims.is_empty());
         let d = s.dim_id("minecraft:the_nether", "the_nether").unwrap();
         assert_eq!(s.dims[0].tiles.len(), 1);
@@ -502,12 +540,12 @@ mod tests {
     #[test]
     fn a_damaged_tile_file_starts_over_instead_of_failing() {
         let root = temp("damaged");
-        let mut s = Store::open(&root, "1.0.0", 4);
+        let mut s = Store::open(&root, "1.0.0", 4).unwrap();
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
-        s.tile((d, 0, 0), 10).set_chunk(0, 0, &[40; 256], 10);
+        s.tile((d, 0, 0), 10).unwrap().set_chunk(0, 0, &[40; 256], 10);
         s.flush_all(20);
         std::fs::write(root.join("tiles/overworld/0_0.json"), "{\"v\":1}").unwrap();
-        let mut s = Store::open(&root, "1.0.0", 4);
+        let mut s = Store::open(&root, "1.0.0", 4).unwrap();
         let d = s.dim_id("minecraft:overworld", "overworld").unwrap();
         assert_eq!(s.chunk_time(d, 0, 0, 30), 0);
         assert!(s.read_file(d, 0, 0).is_some());

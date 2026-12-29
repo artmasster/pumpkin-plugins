@@ -139,6 +139,11 @@ impl Config {
                         worlds.push(w);
                     }
                 }
+                // A typo in a restricted set must not turn it into an all-world pack.
+                if worlds.is_empty() && !p.worlds.is_empty() {
+                    problems.push(format!("pack \"{shown}\": no usable world names"));
+                    continue;
+                }
                 p.worlds = worlds;
                 packs.push(p);
             }
@@ -151,6 +156,14 @@ impl Config {
     pub fn packs_for(&self, world: &str) -> Vec<&Pack> {
         let world = world_name(world);
         self.packs.iter().filter(|p| p.enabled && (p.worlds.is_empty() || p.worlds.contains(&world))).collect()
+    }
+
+    /// A client may retain the same name while the file or its requirements change.
+    pub fn unchanged(&self, pack: &Pack, previous: &Config) -> bool {
+        previous.packs.iter().any(|old| {
+            old.name == pack.name && old.enabled && old.url == pack.url && old.sha1 == pack.sha1
+                && previous.forced(old) == self.forced(pack) && previous.prompt == self.prompt
+        })
     }
 
     pub fn forced(&self, pack: &Pack) -> bool {
@@ -294,6 +307,23 @@ enabled = false
         assert_eq!(c.packs_for("minecraft:overworld").iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["main"]);
         assert_eq!(c.packs_for("minecraft:the_nether").iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["main", "nether"]);
         assert!(c.forced(&c.packs[0]) && !c.forced(&c.packs[1]));
+    }
+
+    #[test]
+    fn a_reused_name_needs_a_new_push_only_when_delivery_changes() {
+        let pack = Pack { name: "main".into(), url: "https://cdn.example.org/a.zip".into(), ..Pack::default() };
+        let old = Config { packs: vec![pack.clone()], ..Config::default() };
+        let mut cfg = old.clone();
+        assert!(cfg.unchanged(&pack, &old));
+        cfg.force = true;
+        assert!(!cfg.unchanged(&pack, &old));
+        cfg.force = false;
+        cfg.packs[0].url.push_str("?v=2");
+        assert!(!cfg.unchanged(&cfg.packs[0], &old));
+        cfg.packs[0].worlds = vec!["bad world".into()];
+        let (clean, problems) = cfg.cleaned();
+        assert_eq!(problems.len(), 1);
+        assert!(clean.packs_for("overworld").is_empty());
     }
 
     #[test]

@@ -484,7 +484,10 @@ fn finish(st: &mut State, world: &World, job: Job, now: u64) {
         return;
     }
     let ((tx, tz), (lx, lz)) = locate(key.1, key.2);
-    let tile = st.store.tile((key.0, tx, tz), now);
+    let Some(tile) = st.store.tile((key.0, tx, tz), now) else {
+        give_back(st, key);
+        return;
+    };
     let changed = tile.set_chunk(lx, lz, &job.px, now);
     if job.north_known {
         tile.north[lz] &= !(1 << lx);
@@ -500,7 +503,7 @@ fn finish(st: &mut State, world: &World, job: Job, now: u64) {
     // The chunk to the south may have been drawn before this one existed: its first row can be shaded now
     if st.store.chunk_time(key.0, key.1, key.2 + 1, now) != 0 {
         let ((sx, sz), (slx, slz)) = locate(key.1, key.2 + 1);
-        if st.store.tile((key.0, sx, sz), now).north[slz] >> slx & 1 == 1 {
+        if st.store.tile((key.0, sx, sz), now).is_some_and(|tile| tile.north[slz] >> slx & 1 == 1) {
             enqueue(st, (key.0, key.1, key.2 + 1), false);
         }
     }
@@ -738,7 +741,12 @@ fn export_step(st: &mut State, server: &Server, now: u64) -> bool {
         Phase::Flush => {
             // What is in memory goes to disk first: the page is built from the tile files
             if st.store.dirty_in(e.dim) > 0 {
+                let before = st.store.failed;
                 st.store.flush_step(now, true);
+                if st.store.failed != before {
+                    fail(&e, server);
+                    return false;
+                }
             } else {
                 let dim = &st.store.dims[e.dim as usize];
                 e.tiles = dim.tiles.keys().copied().collect();
@@ -1356,7 +1364,7 @@ impl Cmd {
             },
         };
         st.cfg.web_port = port;
-        let saved = c::save_config("config.toml", &st.cfg);
+        let saved = c::files::set_option::<Config>(&c::data_path("config.toml"), "web-port", i64::from(port)).is_ok();
         web_apply(st);
         let mut line = match (port, &st.site.error) {
             (0, _) => msg(th, "&eปิดเว็บแผนที่แล้ว", "&eThe live map page is off"),
@@ -1448,7 +1456,8 @@ impl CommandHandler for Cmd {
             }
             Some("web") => vec![Cmd::web(st, &w, th)],
             Some("reload") => {
-                st.cfg = load();
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                st.cfg = cfg.cleaned();
                 st.store.max_tiles = st.cfg.max_tiles_in_memory;
                 st.settled.clear();
                 refresh_dims(st, &server);
@@ -1491,7 +1500,7 @@ impl Plugin for WorldMap {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let cfg = load();
-        let store = Store::open(&c::data_path(""), VERSION, cfg.max_tiles_in_memory);
+        let store = Store::open(&c::data_path(""), VERSION, cfg.max_tiles_in_memory)?;
         let mut st = State {
             cfg,
             paused: false,
@@ -1541,16 +1550,17 @@ impl Plugin for WorldMap {
     }
 
     fn on_unload(&self, _context: Context) -> Result<(), String> {
+        let mut saved = true;
         // Everything drawn since the last save goes to disk now
         if let Some(st) = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
-            st.store.flush_all(c::now_secs());
+            saved = st.store.flush_all(c::now_secs());
             st.site.web = None;
             if let Some(e) = st.export.take() {
                 let _ = std::fs::remove_file(&e.tmp);
             }
         }
-        c::remove_file("status.json");
-        Ok(())
+        c::mark_stopped();
+        if saved { Ok(()) } else { Err("WorldMap could not save pending tiles or index".into()) }
     }
 }
 

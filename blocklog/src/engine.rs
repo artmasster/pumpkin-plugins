@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::query::{Matcher, Query, Row};
 use crate::record::{Action, BlockRec, REC, TextRec, set_rolled};
-use crate::store::{BlockFile, EXT, FileKey, NBT_EXT, NbtIndex, Store, read_nbt};
+use crate::store::{BlockFile, FileKey, NBT_EXT, NbtIndex, Store, is_log_file, read_nbt};
 
 /// Records of a block file held in memory at a time (56 KiB).
 const CHUNK: usize = 2048;
@@ -584,7 +584,9 @@ impl Purge {
             if target.is_dir() {
                 // Only our own files: anything else an owner put there stays (and keeps the folder)
                 self.files = fs::read_dir(&target)
-                    .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == EXT || e == NBT_EXT)).collect())
+                    .map(|rd| rd.filter_map(Result::ok)
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                        .map(|e| e.path()).filter(|p| is_log_file(p)).collect())
                     .unwrap_or_default();
                 self.dir = Some(target);
             } else {
@@ -693,7 +695,7 @@ mod tests {
 
     /// Alice builds, Bob griefs: breaks her stone and stairs, puts TNT where the stone was.
     fn griefed(dir: &TestDir) -> (Store, FakeWorld) {
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         act(&mut s, &mut w, T0, "Alice", A, Action::Place, "air", "stone");
         act(&mut s, &mut w, T0 + 1, "Alice", B, Action::Place, "air", STAIRS);
@@ -746,7 +748,7 @@ mod tests {
         run(&mut s, &mut w, Mode::Rollback, by("Bob"));
         drop(s);
         // The rolled-back bits are on disk, not in memory
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         assert_eq!(lookup(&mut s, by("Bob")).iter().filter(|r| r.rolled).count(), 3);
         let out = run(&mut s, &mut w, Mode::Rollback, by("Bob"));
         assert_eq!(out.matched, 0);
@@ -806,7 +808,7 @@ mod tests {
     #[test]
     fn days_are_walked_in_order() {
         let dir = TestDir::new("days");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         let day = 86_400;
         act(&mut s, &mut w, T0, "Bob", A, Action::Place, "air", "dirt");
@@ -830,7 +832,7 @@ mod tests {
     #[test]
     fn big_files_cross_chunks() {
         let dir = TestDir::new("big");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         let n = CHUNK as i32 * 2 + 500;
         for i in 0..n {
@@ -843,7 +845,7 @@ mod tests {
         assert_eq!(out.matched, (n as u64).div_ceil(2));
         assert_eq!((w.at((0, 64, 3)), w.at((1, 64, 3))), ("air", "stone"));
         // Every bit reached the disk, across chunk borders
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let rows = run(&mut s, &mut w, Mode::Lookup { cap: 100_000 }, Query::everything(Area::Global, ActionSet::blocks())).rows;
         assert_eq!(rows.len(), n as usize);
         assert!(rows.iter().all(|r| r.rolled == (r.user == "Bob")));
@@ -854,7 +856,7 @@ mod tests {
     #[test]
     fn lookup_is_capped_to_the_newest_rows() {
         let dir = TestDir::new("cap");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         for i in 0..1000u32 {
             // Three days, two regions
@@ -874,7 +876,7 @@ mod tests {
     #[test]
     fn radius_reads_only_its_regions() {
         let dir = TestDir::new("regions");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         for i in 0..40 {
             act(&mut s, &mut w, T0 + i, "Bob", (i as i32 * 512 + 5, 64, 5), Action::Place, "air", "stone");
@@ -893,7 +895,7 @@ mod tests {
     #[test]
     fn text_and_blocks_merge_by_time() {
         let dir = TestDir::new("merge");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         let text = |time, action, text: &str| TextRec { time, action, user: "Bob".into(), world: W.into(), x: 1, y: 64, z: 1, amount: 2, text: text.into() };
         act(&mut s, &mut w, T0 + 1, "Bob", A, Action::Place, "air", "stone");
@@ -930,7 +932,7 @@ mod tests {
             f.write_all(junk).unwrap();
         }
 
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let all = Query::everything(Area::Global, ActionSet(u32::MAX));
         let rows = lookup(&mut s, all.clone());
         assert_eq!(rows.len(), 6);
@@ -968,7 +970,7 @@ mod tests {
     #[test]
     fn purge_removes_whole_old_days_only() {
         let dir = TestDir::new("purge");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         let day = 86_400;
         for d in 0..5u32 {
@@ -982,6 +984,10 @@ mod tests {
         // An owner's own file in a day folder is not ours to delete
         let note = s.block_dir(W, day_of(T0)).join("note.txt");
         fs::write(&note, b"keep").unwrap();
+        let custom = note.with_file_name("backup.nbt");
+        let other = note.with_file_name("r.001.0.c1");
+        fs::write(&custom, b"keep").unwrap();
+        fs::write(&other, b"keep").unwrap();
 
         let first_kept = day_of(T0) + 3;
         let mut purge = Purge::new(&s, first_kept);
@@ -995,14 +1001,16 @@ mod tests {
         assert_eq!(purge.files_removed, 13);
         assert_eq!(purge.bytes_removed, 10 * REC as u64 + 3 * fs::metadata(s.text_path(first_kept)).unwrap().len());
         assert_eq!(s.block_days(W), [day_of(T0), first_kept, first_kept + 1]);
-        assert!(note.exists());
+        assert!(note.exists() && custom.exists() && other.exists());
         assert!(s.block_days("the_nether").is_empty());
         assert_eq!(s.text_days(), [first_kept, first_kept + 1]);
         let rows = lookup(&mut s, Query::everything(Area::Global, ActionSet(u32::MAX)));
         assert_eq!(rows.len(), 8);
         assert!(rows.iter().all(|r| r.time >= T0 + 3 * day));
         // Nothing old left: a second purge has nothing to do
-        fs::remove_file(note).unwrap();
+        for path in [note, other, custom] {
+            fs::remove_file(path).unwrap();
+        }
         let mut purge = Purge::new(&s, first_kept);
         while !purge.step(10) {}
         assert_eq!(purge.files_removed, 0);
@@ -1027,7 +1035,7 @@ mod tests {
 
     /// Alice fills a chest; Bob takes her diamonds and sword and leaves dirt.
     fn robbed(dir: &TestDir) -> (Store, FakeWorld) {
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld { room: 100, ..FakeWorld::default() };
         const SWORD: &str = "diamond_sword|000a00000002beef";
         s.log_text(&item(T0, "Alice", Action::ContainerAdd, 10, "diamond"));
@@ -1060,7 +1068,7 @@ mod tests {
 
         // The marks are on disk
         drop(s);
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let out = run(&mut s, &mut w, Mode::Restore, with_containers());
         assert_eq!((out.matched, out.items), (3, 3));
         assert_eq!((in_chest(&w, "diamond"), in_chest(&w, SWORD), in_chest(&w, "dirt")), (0, 0, 5));
@@ -1072,7 +1080,7 @@ mod tests {
     #[test]
     fn container_rollback_undoes_the_newest_first() {
         let dir = TestDir::new("container-order");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld { room: 100, ..FakeWorld::default() };
         // Bob puts five diamonds in and takes them out again: the chest is empty before and after
         s.log_text(&item(T0, "Bob", Action::ContainerAdd, 5, "diamond"));
@@ -1130,7 +1138,7 @@ mod tests {
     #[test]
     fn broken_block_entities_come_back_with_their_data() {
         let dir = TestDir::new("nbt-rollback");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         act(&mut s, &mut w, T0, "Alice", A, Action::Place, "air", "chest");
         act(&mut s, &mut w, T0 + 5, "Bob", A, Action::Break, "chest", "air");
@@ -1157,7 +1165,7 @@ mod tests {
     #[test]
     fn purge_takes_the_block_entity_data_too() {
         let dir = TestDir::new("purge-nbt");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let mut w = FakeWorld::default();
         act(&mut s, &mut w, T0, "Bob", A, Action::Break, "chest", "air");
         s.log_nbt(W, T0, A, b"loot");
@@ -1174,7 +1182,7 @@ mod tests {
     fn million_records() {
         use std::time::Instant;
         let dir = TestDir::new("million");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let t = Instant::now();
         // 30 days, 100 regions, 200 players
         for i in 0..1_000_000u32 {

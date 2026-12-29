@@ -125,40 +125,37 @@ fn read(rel: &str) -> Option<Vec<u8>> {
     std::fs::read(c::data_path(rel)).ok()
 }
 
-/// File names of a folder in the data folder, sorted.
-fn names_in(rel: &str) -> Vec<(String, bool)> {
-    let mut names: Vec<(String, bool)> = std::fs::read_dir(c::data_path(rel))
-        .map(|dir| dir.flatten().filter_map(|e| Some((e.file_name().into_string().ok()?, e.file_type().ok()?.is_dir()))).collect())
-        .unwrap_or_default();
-    names.sort();
-    names
-}
-
 /// Every file under `pack/`, with its path inside the pack.
-fn own_pack_files(out: &mut Vec<Problem>) -> Vec<Entry> {
+fn own_pack_files() -> Result<Vec<Entry>, String> {
     let mut found = Vec::new();
     let mut todo: Vec<(String, usize)> = vec![(String::new(), 0)];
     let mut bytes = 0usize;
     while let Some((dir, depth)) = todo.pop() {
-        for (name, is_dir) in names_in(&format!("pack/{dir}")) {
+        for (name, is_dir) in c::files::entries(&c::data_path(&format!("pack/{dir}")))? {
             let path = if dir.is_empty() { name } else { format!("{dir}/{name}") };
             if is_dir {
-                if depth < MAX_DEPTH {
-                    todo.push((path, depth + 1));
+                if depth >= MAX_DEPTH {
+                    return Err(format!("pack/{path} (depth > {MAX_DEPTH})"));
                 }
-            } else if found.len() <= pack::MAX_FILES && bytes <= pack::MAX_BYTES {
-                // More than the pack may hold is not read at all: `assemble` then says so
-                if let Some(data) = read(&format!("pack/{path}")) {
-                    bytes += data.len();
-                    found.push(Entry { path, data });
+                todo.push((path, depth + 1));
+            } else {
+                let file = c::data_path(&format!("pack/{path}"));
+                let size = std::fs::metadata(&file).map_err(|e| format!("pack/{path} ({e})"))?.len();
+                if found.len() >= pack::MAX_FILES || size > pack::MAX_BYTES.saturating_sub(bytes) as u64 {
+                    return Err(format!("pack/{path} (pack size limit)"));
                 }
+                let data = std::fs::read(file).map_err(|e| format!("pack/{path} ({e})"))?;
+                bytes += data.len();
+                found.push(Entry { path, data });
             }
         }
     }
-    if found.len() > pack::MAX_FILES || bytes > pack::MAX_BYTES {
-        out.push(Problem::new("pack/", "มีไฟล์มากเกินกว่าที่ pack รับได้", "holds more than a pack can take"));
-    }
-    found
+    Ok(found)
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct GlyphIndex {
+    glyphs: BTreeMap<String, u32>,
 }
 
 struct Loaded {
@@ -170,37 +167,21 @@ struct Loaded {
     pack: Option<Built>,
 }
 
-fn load() -> Loaded {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<Loaded, String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut problems = Vec::new();
-
-    // The folders the owner works in, with an example on the very first start
-    let first = !c::data_path("items").exists();
-    for dir in ["items", "textures", "pack"] {
-        let _ = std::fs::create_dir_all(c::data_path(dir));
+    let dir = c::data_path("items");
+    if !dir.try_exists().map_err(|e| format!("items ({e})"))? {
+        c::files::read_or_create_text(&c::data_path("glyphs.toml"), defs::EXAMPLE_GLYPHS)?;
     }
-    if first {
-        let _ = std::fs::write(c::data_path("items/example.toml"), defs::EXAMPLE_ITEMS);
-        if !c::data_path("glyphs.toml").exists() {
-            let _ = std::fs::write(c::data_path("glyphs.toml"), defs::EXAMPLE_GLYPHS);
-        }
+    for folder in ["textures", "pack"] {
+        std::fs::create_dir_all(c::data_path(folder)).map_err(|e| format!("{folder} ({e})"))?;
     }
-
-    let mut all = Vec::new();
-    for (name, is_dir) in names_in("items") {
-        if is_dir || !name.ends_with(".toml") {
-            continue;
-        }
-        let file = format!("items/{name}");
-        match read(&file).map(String::from_utf8) {
-            Some(Ok(text)) => all.extend(defs::parse_items(&file, &text, &mut problems)),
-            _ => problems.push(Problem::new(&file, "อ่านไฟล์ไม่ได้ (ต้องเป็นข้อความ UTF-8)", "cannot be read (it must be UTF-8 text)")),
-        }
-    }
+    let all = c::files::definitions(&dir, defs::EXAMPLE_ITEMS, |file, table| defs::items_from_table(file, table, &mut problems))?;
     let mut items = defs::merge_items(all, &mut problems);
     // The material must be an item the game has: asking for an unknown one gives air
     items.retain(|item| {
-        let real = item.material == "minecraft:air" || !ItemStack::new(&item.material, 1).get_registry_key().ends_with("air");
+        let real = !c::game::is_empty_stack(&ItemStack::new(&item.material, 1));
         if !real {
             problems.push(Problem::new(&item.id, format!("ไม่มีไอเท็ม {} ในเกม", item.material), format!("the game has no item {}", item.material)));
         }
@@ -212,7 +193,7 @@ fn load() -> Loaded {
         let id = item.id.clone();
         item.recipes.retain(|recipe| {
             let missing = recipe.ingredients.iter().find_map(|i| match &i.part {
-                Part::Game(name) if ItemStack::new(name, 1).get_registry_key().ends_with("air") => Some(name.clone()),
+                Part::Game(name) if c::game::is_empty_stack(&ItemStack::new(name, 1)) => Some(name.clone()),
                 Part::Ours(name) if !ours.contains(name) => Some(name.clone()),
                 _ => None,
             });
@@ -223,37 +204,29 @@ fn load() -> Loaded {
         });
     }
 
-    let glyph_defs = read("glyphs.toml").and_then(|b| String::from_utf8(b).ok()).map(|text| defs::parse_glyphs(&text, &mut problems)).unwrap_or_default();
-    let mut known: BTreeMap<String, u32> = c::load_json::<serde_json::Value>(STATE_FILE).and_then(|v| serde_json::from_value(v.get("glyphs")?.clone()).ok()).unwrap_or_default();
-    let chars = defs::assign_glyphs(&glyph_defs, &known, &mut problems);
-    // A glyph that is taken out keeps its character reserved: old texts never show another picture
-    let before = known.len();
-    known.extend(chars.iter().map(|(k, v)| (k.clone(), *v)));
-    if known.len() != before {
-        c::save_json(STATE_FILE, &serde_json::json!({ "glyphs": known }));
-    }
+    let table = c::files::optional(&c::data_path("glyphs.toml"))?.unwrap_or_default();
+    let glyph_defs = defs::glyphs_from_table(table, &mut problems);
+    let mut index = c::load_state::<GlyphIndex>(STATE_FILE)?;
+    let chars = defs::assign_glyphs(&glyph_defs, &index.glyphs, &mut problems);
+    // Removed glyphs keep their character reserved, even across restarts.
+    let changed = chars.iter().any(|(k, v)| index.glyphs.get(k) != Some(v));
+    index.glyphs.extend(chars.iter().map(|(k, v)| (k.clone(), *v)));
 
     let started = Instant::now();
     let made = pack::generate(&cfg.pack, &items, &glyph_defs, &chars, &mut |file| read(&format!("textures/{file}")), &mut problems);
-    let own = own_pack_files(&mut problems);
+    let own = own_pack_files()?;
     let glyphs = chars.iter().filter(|(name, _)| made.glyphs.contains(*name)).filter_map(|(name, code)| Some((name.clone(), char::from_u32(*code)?))).collect();
-    let built = match pack::assemble(made.entries, own, &mut problems) {
-        Ok(files) => {
-            let bytes = pack::zip(&files);
-            let mut sha = c::sha1::Sha1::new();
-            sha.update(&bytes);
-            let sha1 = c::sha1::hex(&sha.finish());
-            if std::fs::write(c::data_path("pack.zip"), &bytes).is_err() {
-                problems.push(Problem::new("pack.zip", "เขียนไฟล์ไม่ได้", "cannot be written"));
-            }
-            Some(Built { bytes: Arc::new(bytes), sha1, files: files.len(), took_ms: started.elapsed().as_millis() })
-        }
-        Err(problem) => {
-            problems.push(problem);
-            None
-        }
-    };
-    Loaded { cfg, items, plain: made.plain, glyphs, problems, pack: built }
+    let files = pack::assemble(made.entries, own, &mut problems).map_err(|e| e.text(cfg.thai()).to_owned())?;
+    let bytes = pack::zip(&files);
+    let mut sha = c::sha1::Sha1::new();
+    sha.update(&bytes);
+    let sha1 = c::sha1::hex(&sha.finish());
+    if changed && !c::save_json(STATE_FILE, &index) {
+        return Err(STATE_FILE.to_owned());
+    }
+    c::files::write_atomic(&c::data_path("pack.zip"), &bytes).map_err(|e| format!("pack.zip ({e})"))?;
+    let built = Built { bytes: Arc::new(bytes), sha1, files: files.len(), took_ms: started.elapsed().as_millis() };
+    Ok(Loaded { cfg, items, plain: made.plain, glyphs, problems, pack: Some(built) })
 }
 
 /// Open or close the download port to match the settings.
@@ -344,54 +317,25 @@ fn id_of(stack: &ItemStack) -> Option<String> {
     }
 }
 
-fn empty(slot: &Option<ItemStack>) -> bool {
-    slot.as_ref().is_none_or(|s| s.get_count() == 0 || s.get_registry_key().ends_with("air"))
+/// The v0.1 host reports the base material's maximum, ignoring the
+/// MaxStackSize component on the individual stack.
+fn stack_limit(item: &Item) -> u8 {
+    if item.max_stack > 0 { item.max_stack } else { ItemStack::new(&item.material, 1).get_max_count().max(1) }
 }
 
-/// Put `count` of an item into a player's inventory: stacks of it are filled up first, then
-/// free slots are used. Returns how many did not fit.
-fn give(st: &State, p: &Player, item: &Item, count: u32) -> u32 {
-    let per_stack = u32::from(stack_of(st, item, 1).get_max_count().max(1));
-    let mut left = count;
-    let slots: Vec<Option<ItemStack>> = (0u8..36).map(|s| p.get_inventory_item(s)).collect();
-    for (slot, have) in slots.iter().enumerate() {
-        if left == 0 {
-            break;
-        }
-        let Some(stack) = have.as_ref().filter(|s| id_of(s).as_deref() == Some(&item.id)) else { continue };
-        let room = per_stack.saturating_sub(u32::from(stack.get_count()));
-        if room > 0 {
-            let add = room.min(left);
-            p.set_inventory_item(slot as u8, Some(stack_of(st, item, (u32::from(stack.get_count()) + add) as u8)));
-            left -= add;
-        }
-    }
-    for (slot, have) in slots.iter().enumerate() {
-        if left == 0 {
-            break;
-        }
-        if empty(have) {
-            let add = per_stack.min(left);
-            p.set_inventory_item(slot as u8, Some(stack_of(st, item, add as u8)));
-            left -= add;
-        }
-    }
-    left
+/// Admin gifts can fill what fits. Transactions require complete delivery.
+fn give(st: &State, p: &Player, item: &Item, count: u32, partial: bool) -> u32 {
+    let max = stack_limit(item);
+    c::game::fill_stacks(p, count, max, partial, |s| id_of(s).as_deref() == Some(&item.id), |n| stack_of(st, item, n))
 }
 
 // ---- recipes --------------------------------------------------------------------
 
-/// `minecraft:paper` however the server spells an item's kind.
-fn kind_of(stack: &ItemStack) -> String {
-    let key = stack.get_registry_key();
-    if key.contains(':') { key } else { format!("minecraft:{key}") }
-}
-
-/// An item of the game only counts as it comes: one of ours made of redstone is not redstone.
-fn is_part(part: &Part, stack: &ItemStack) -> bool {
-    match part {
-        Part::Ours(id) => id_of(stack).as_deref() == Some(id),
-        Part::Game(name) => kind_of(stack) == *name && id_of(stack).is_none(),
+fn usable_part(stack: &ItemStack) -> Option<Part> {
+    if let Some(id) = id_of(stack) {
+        Some(Part::Ours(id))
+    } else {
+        c::game::is_plain(stack).then(|| Part::Game(c::game::kind_of(stack)))
     }
 }
 
@@ -400,7 +344,7 @@ fn slots_of(p: &Player) -> Vec<Option<ItemStack>> {
 }
 
 fn have_of(slots: &[Option<ItemStack>], part: &Part) -> u32 {
-    slots.iter().flatten().filter(|s| is_part(part, s)).map(|s| u32::from(s.get_count())).sum()
+    slots.iter().flatten().filter(|s| usable_part(s).as_ref() == Some(part)).map(|s| u32::from(s.get_count())).sum()
 }
 
 /// `Gold Ingot` for `minecraft:gold_ingot`; our own items by their name.
@@ -427,45 +371,30 @@ enum Crafted {
 /// Make a recipe up to `times` times: fewer when the ingredients or the room for the result
 /// run out. Everything happens in this one call, so nothing can be taken twice.
 fn craft(st: &State, p: &Player, item: &Item, recipe: &Recipe, times: u32) -> Crafted {
-    let mut slots = slots_of(p);
-    let can = recipe.ingredients.iter().map(|i| have_of(&slots, &i.part) / i.count.max(1)).min().unwrap_or(0);
-    if can == 0 {
-        return Crafted::Missing;
-    }
-    // Room for the result as the inventory is now (slots the ingredients free are a bonus)
-    let per_stack = u32::from(stack_of(st, item, 1).get_max_count().max(1));
-    let room: u32 = slots.iter().map(|s| match s {
-        Some(have) if id_of(have).as_deref() == Some(&item.id) => per_stack.saturating_sub(u32::from(have.get_count())),
-        other if empty(other) => per_stack,
-        _ => 0,
-    }).sum();
-    let times = times.min(can).min(room / u32::from(recipe.count.max(1)));
-    if times == 0 {
-        return Crafted::Full;
-    }
-    for ingredient in &recipe.ingredients {
-        let mut need = ingredient.count * times;
-        for (slot, held) in slots.iter_mut().enumerate() {
-            if need == 0 {
-                break;
-            }
-            if !held.as_ref().is_some_and(|s| is_part(&ingredient.part, s)) {
-                continue;
-            }
-            let Some(stack) = held.take() else { continue };
-            let have = u32::from(stack.get_count());
-            let take = have.min(need);
-            need -= take;
-            if have > take {
-                // The same stack with fewer in it: whatever else it carries stays
-                stack.set_count((have - take) as u8);
-                p.set_inventory_item(slot as u8, Some(stack));
+    let slots = slots_of(p);
+    let parts: Vec<_> = slots.iter().map(|s| s.as_ref().map_or((None, 0), |s| (usable_part(s), s.get_count()))).collect();
+    let max = stack_limit(item);
+    let (times, remaining) = match defs::craft_plan(recipe, &parts, &item.id, max, times) {
+        Ok(plan) => plan,
+        Err(defs::CraftError::Missing) => return Crafted::Missing,
+        Err(defs::CraftError::Full) => return Crafted::Full,
+    };
+    for (slot, (held, n)) in slots.iter().zip(remaining).enumerate() {
+        if let Some(stack) = held && stack.get_count() != n {
+            let rest = if n == 0 {
+                None
             } else {
-                p.set_inventory_item(slot as u8, None);
-            }
+                p.get_inventory_item(slot as u8).inspect(|s| s.set_count(n))
+            };
+            p.set_inventory_item(slot as u8, rest);
         }
     }
-    give(st, p, item, u32::from(recipe.count) * times);
+    if give(st, p, item, u32::from(recipe.count) * times, false) != 0 {
+        for (slot, stack) in slots.into_iter().enumerate() {
+            p.set_inventory_item(slot as u8, stack);
+        }
+        return Crafted::Full;
+    }
     Crafted::Made(times)
 }
 
@@ -563,8 +492,8 @@ fn on_click(st: &mut State, p: &Player, raw_slot: i16, click: &ClickType) -> boo
         NEXT_SLOT if page + 1 < pages(st, kind) => (win.page, again) = (page + 1, true),
         slot if (0..PAGE as i16).contains(&slot) && kind == Kind::Give => {
             if let Some(item) = st.items.get(page * PAGE + slot as usize).cloned() {
-                let full = u32::from(stack_of(st, &item, 1).get_max_count().max(1));
-                if give(st, p, &item, if shift { full } else { 1 }) > 0 {
+                let full = u32::from(stack_limit(&item));
+                if give(st, p, &item, if shift { full } else { 1 }, false) > 0 {
                     c::tell(p, &msg(th, "&eกระเป๋าเต็ม", "&eYour inventory is full"));
                 }
             }
@@ -800,8 +729,13 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             let (Some(who), Some(id)) = (arg(1), arg(2)) else { return vec![msg(th, "&eวิธีใช้: &f/customitems give <ผู้เล่น> <ไอเท็ม> [จำนวน]", "&eUsage: &f/customitems give <player> <item> [amount]")] };
             let Some(item) = st.items.iter().find(|i| i.id == id.to_ascii_lowercase()).cloned() else { return vec![msg(th, &format!("&cไม่มีไอเท็ม &f{id} &7(ดู /customitems list)"), &format!("&cThere is no item &f{id} &7(see /customitems list)"))] };
             let Some(p) = server.get_player_by_name(who) else { return vec![msg(th, &format!("&cไม่พบผู้เล่น &f{who}"), &format!("&cPlayer &f{who} &cis not online"))] };
-            let count = arg(3).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).clamp(1, 2304);
-            let left = give(st, &p, &item, count);
+            let Some(count) = arg(3).unwrap_or("1").parse::<u32>().ok().filter(|n| (1..=2304).contains(n)) else {
+                return vec![msg(th, "&cระบุจำนวน 1-2304", "&cUse a count from 1 to 2304")];
+            };
+            let left = give(st, &p, &item, count, true);
+            if left == count {
+                return vec![msg(th, "&cกระเป๋าผู้เล่นเต็ม", "&cThe player's inventory is full")];
+            }
             let got = count - left;
             let mut lines = vec![msg(th, &format!("&aให้ &f{} &a× {got} แก่ &f{}", item.id, p.get_name()), &format!("&aGave &f{} &a× {got} to &f{}", item.id, p.get_name()))];
             if left > 0 {
@@ -831,7 +765,10 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             }
         }
         "reload" => {
-            apply(st, load());
+            match load() {
+                Ok(next) => apply(st, next),
+                Err(e) => return vec![c::reload_error(th, &e)],
+            }
             let th = st.cfg.thai();
             let mut lines = vec![msg(
                 th,
@@ -924,7 +861,7 @@ impl Plugin for CustomItems {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:command"), description: "CustomItems".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
 
-        let loaded = load();
+        let loaded = load()?;
         let th = loaded.cfg.thai();
         let mut st = State {
             cfg: loaded.cfg.clone(),
@@ -978,7 +915,7 @@ impl Plugin for CustomItems {
     /// |---|---|---|
     /// | `placeholder` | `params` (a glyph, for `%customitems_<glyph>%` of Placeholders) | `value` |
     /// | `items` | | `items`: `id`, `name`, `material`, `model` (the item model, or none) of each |
-    /// | `give` | `player` (name, or UUID with or without dashes), `item` (an id), `count` | `left`: how many did not fit in the inventory |
+    /// | `give` | `player` (name, or UUID with or without dashes), `item` (an id), `count`, optional `exact` | `left`: number not delivered (all or none if exact) |
     fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
         let v: serde_json::Value = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         let text = |key: &str| v.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
@@ -993,7 +930,11 @@ impl Plugin for CustomItems {
             "items" => serde_json::json!({ "ok": true, "items": st.items.iter().map(|i| serde_json::json!({ "id": i.id, "name": i.name, "material": i.material, "model": i.model_id().filter(|_| !st.plain.contains(&i.id)) })).collect::<Vec<_>>() }),
             "give" => {
                 let item = st.items.iter().find(|i| i.id == text("item").to_ascii_lowercase()).ok_or("no such item")?;
-                let count = v.get("count").and_then(serde_json::Value::as_u64).unwrap_or(1).clamp(1, 64 * 36) as u32;
+                let count = match v.get("count") {
+                    None => 1,
+                    Some(n) => n.as_u64().filter(|n| (1..=2304).contains(n)).ok_or("invalid count")? as u32,
+                };
+                let exact = v.get("exact").and_then(serde_json::Value::as_bool).unwrap_or(false);
                 let server = SERVER.try_lock().map_err(|_| "busy")?;
                 let who = text("player");
                 let hex: String = who.chars().filter(|c| *c != '-').collect::<String>().to_ascii_lowercase();
@@ -1007,7 +948,7 @@ impl Plugin for CustomItems {
                         p.get_name().eq_ignore_ascii_case(who) || format!("{:016x}{:016x}", id.high, id.low) == hex
                     })
                     .ok_or("no such player online")?;
-                serde_json::json!({ "ok": true, "left": give(st, &p, item, count) })
+                serde_json::json!({ "ok": true, "left": give(st, &p, item, count, !exact) })
             }
             _ => return Err("unknown kind".into()),
         };

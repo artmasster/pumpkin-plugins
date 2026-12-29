@@ -140,6 +140,11 @@ pub fn parse(text: &str, out: &mut Vec<Note>) -> Rules {
             return Rules::default();
         }
     };
+    from_table(table, out)
+}
+
+pub fn from_table(table: toml::Table, out: &mut Vec<Note>) -> Rules {
+    let file = "rewards.toml";
     let mut rules = Rules::default();
     for (n, d) in table.get("days").and_then(toml::Value::as_array).cloned().unwrap_or_default().iter().enumerate().take(MAX_DAYS) {
         let place = format!("{file} day {}", n + 1);

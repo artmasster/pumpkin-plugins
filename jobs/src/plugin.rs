@@ -5,7 +5,7 @@
 //! at once. Blocks placed by players are remembered (`placed-memory`, in memory only) so
 //! breaking them again pays nothing; after a restart those blocks pay once more.
 //! `players.json` keeps each player's jobs and levels.
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use mcsv_common as c;
@@ -28,17 +28,14 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const P: &str = "&8[&6Jobs&8]&r ";
 const FILE: &str = "players.json";
 
-type Spot = (String, i32, i32, i32);
-
 struct State {
     cfg: Config,
     list: Vec<Job>,
     notes: Vec<Note>,
     workers: HashMap<String, Worker>,
-    /// Money not paid yet, and what it was for (for the action bar).
-    owed: HashMap<String, (f64, f64)>,
-    placed: HashSet<Spot>,
-    placed_order: VecDeque<Spot>,
+    /// Players waiting for a payment, plus XP for the action bar.
+    owed: HashMap<String, f64>,
+    placed: deeds::Placed,
     kills: Kills,
     /// Players with the `/jobs` window open.
     wins: HashSet<String>,
@@ -60,26 +57,14 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Vec<Job>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Job>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("jobs").exists();
-    let _ = std::fs::create_dir_all(c::data_path("jobs"));
-    if first {
-        let _ = std::fs::write(c::data_path("jobs/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("jobs")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("jobs/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_jobs(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("jobs"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_jobs(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 fn find<'a>(list: &'a [Job], id: &str) -> Option<&'a Job> {
@@ -116,9 +101,8 @@ fn credit(st: &mut State, p: &Player, deed: &Deed) {
         }
     }
     if money > 0.0 || xp > 0.0 {
-        let owed = st.owed.entry(me).or_default();
-        owed.0 += money;
-        owed.1 += xp;
+        worker.unpaid += money;
+        *st.owed.entry(me).or_default() += xp;
         st.dirty = true;
     }
     for (name, level) in ups {
@@ -127,43 +111,40 @@ fn credit(st: &mut State, p: &Player, deed: &Deed) {
     }
 }
 
-/// Pay what is owed, one Basics call per player.
+/// Save a batch before settling it. A retry uses the same receipt even
+/// after a restart, and new earnings wait in a separate amount.
 fn pay_out(st: &mut State, server: &Server) {
     let th = st.cfg.thai();
-    let owed = std::mem::take(&mut st.owed);
-    for (k, (money, xp)) in owed {
-        let Some(p) = c::game::online(server, &k) else {
-            // Paid when they are back online (by name Basics also knows offline players)
-            let name = st.workers.get(&k).map(|w| w.name.clone()).unwrap_or_default();
-            if money > 0.0 && (name.is_empty() || c::game::money::deposit(&name, money).is_none()) {
-                st.owed.insert(k, (money, 0.0));
-            } else if let Some(w) = st.workers.get_mut(&k) {
-                w.earned += money;
-            }
-            continue;
-        };
-        if money > 0.0 && c::game::money::deposit(&p.get_name(), money).is_none() {
-            st.owed.insert(k, (money, xp));
-            continue;
+    let mut prepared = false;
+    for k in st.owed.keys() {
+        if let Some(worker) = st.workers.get_mut(k) && worker.pending.is_none() {
+            prepared |= worker.prepare().is_some();
         }
-        if let Some(w) = st.workers.get_mut(&k) {
-            w.earned += money;
-        }
-        let line = if money > 0.0 { format!("&a+{} &8| &b+{:.0} xp", money_text(money), xp) } else { format!("&b+{xp:.0} xp") };
-        c::action_bar(&p, &format!("{}{line}", if th { "&6งาน " } else { "&6Jobs " }));
     }
-}
-
-fn remember_placed(st: &mut State, spot: Spot) {
-    if st.cfg.placed_memory == 0 {
+    if (prepared || st.dirty) && !c::save_json(FILE, &st.workers) {
+        st.dirty = true;
         return;
     }
-    if st.placed.insert(spot.clone()) {
-        st.placed_order.push_back(spot);
-    }
-    while st.placed_order.len() > st.cfg.placed_memory as usize {
-        if let Some(old) = st.placed_order.pop_front() {
-            st.placed.remove(&old);
+    st.dirty = false;
+    for (k, xp) in std::mem::take(&mut st.owed) {
+        let Some(worker) = st.workers.get_mut(&k) else { continue };
+        let p = c::game::online(server, &k);
+        let money = worker.pending.unwrap_or(0.0);
+        if money > 0.0 {
+            let name = p.as_ref().map_or_else(|| worker.name.clone(), Player::get_name);
+            if !c::game::money::settle(&name, &k, money, &format!("jobs-{}", worker.payment_no)) {
+                st.owed.insert(k, xp);
+                continue;
+            }
+            worker.confirm();
+            st.dirty = true;
+        }
+        if worker.unpaid >= 0.01 {
+            st.owed.insert(k, 0.0);
+        }
+        if let Some(p) = p {
+            let line = if money > 0.0 { format!("&a+{} &8| &b+{:.0} xp", money_text(money), xp) } else { format!("&b+{xp:.0} xp") };
+            c::action_bar(&p, &format!("{}{line}", if th { "&6งาน " } else { "&6Jobs " }));
         }
     }
 }
@@ -198,12 +179,7 @@ struct Deeds;
 impl deeds::Sink for Deeds {
     fn deed(&self, _server: &Server, p: &Player, deed: Deed, spot: Option<deeds::Spot>) {
         with_state(|st| {
-            match (&deed, spot) {
-                // A block a player placed pays nothing when it is broken again
-                (Deed::Break(_), Some(spot)) if st.placed.remove(&spot) => return,
-                (Deed::Place(_), Some(spot)) => remember_placed(st, spot),
-                _ => {}
-            }
+            if st.placed.skip(&deed, spot, st.cfg.placed_memory) { return; }
             credit(st, p, &deed);
         });
     }
@@ -355,6 +331,10 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             };
             let Some(worker) = target.and_then(|k| st.workers.get(&k)) else { return vec![msg(th, "&7ยังไม่มีงาน: /jobs", "&7No jobs yet: /jobs")] };
             let mut out = vec![msg(th, &format!("&f{} &7ได้เงินจากงานรวม {}", worker.name, money_text(worker.earned)), &format!("&f{} &7earned {} from jobs", worker.name, money_text(worker.earned)))];
+            if worker.due() >= 0.01 {
+                let amount = money_text(worker.due());
+                out.push(msg(th, &format!("&eรอจ่าย {amount}"), &format!("&ePending payment: {amount}")));
+            }
             out.extend(worker.jobs.iter().map(|(id, p)| {
                 let name = find(&st.list, id).map_or(id.as_str(), |j| j.name.as_str());
                 format!("&8- {name} &7{} {} &8| &b{:.0}/{:.0} xp", if th { "เลเวล" } else { "level" }, p.level, p.xp, st.cfg.need(p.level))
@@ -370,7 +350,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("reload") if admin => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            st.placed.limit(cfg.placed_memory);
             (st.cfg, st.list, st.notes) = (cfg, list, notes);
             let mut out = vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} งาน", st.list.len()), &format!("&aRead again: {} job(s)", st.list.len()))];
             out.extend(st.notes.iter().take(20).map(|n| format!("&6! &7{}", n.text(th))));
@@ -440,17 +424,17 @@ impl Plugin for Jobs {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Have jobs".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage jobs".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let workers: HashMap<String, Worker> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let workers: HashMap<String, Worker> = c::load_state(FILE)?;
+        let owed = workers.iter().filter(|(_, w)| w.pending.is_some() || w.unpaid >= 0.01).map(|(k, _)| (k.clone(), 0.0)).collect();
         c::log_info(&format!("{} job(s), {} player(s){}", list.len(), workers.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/jobs reload)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
             cfg,
             list,
             notes,
             workers,
-            owed: HashMap::new(),
-            placed: HashSet::new(),
-            placed_order: VecDeque::new(),
+            owed,
+            placed: deeds::Placed::default(),
             kills: Kills::default(),
             wins: HashSet::new(),
             tick: 0,

@@ -1558,6 +1558,25 @@ fn join_message_is_a_warning_not_an_error() {
 }
 
 #[test]
+fn a_bad_edit_preserves_commands_variables_and_pending_waits() {
+    let (mut eng, mut host) = load("command /old:\n\ttrigger:\n\t\twait 1 tick\n\t\tsend \"still here\"\n");
+    let player = host.p("Alice");
+    assert!(eng.run_command(&mut host, "old", player.clone(), ""));
+    let bad = eng.prepare("test.sk", "variables:\n\t{leak} = 4\non jion:\n\tsend \"bad\"\n", &Reg, None);
+    assert!(!bad.errors.is_empty());
+    assert!(eng.vars.get("leak").is_none());
+    assert!(eng.command("old").is_some());
+    eng.tick(&mut host);
+    assert_eq!(host.out, ["send Alice: still here"]);
+    let good = eng.prepare("test.sk", "command /new:\n\ttrigger:\n\t\tsend \"ok\"\n", &Reg, None);
+    assert!(good.errors.is_empty());
+    eng.install("test.sk", good);
+    assert!(!eng.run_command(&mut host, "old", player.clone(), ""));
+    assert!(eng.run_command(&mut host, "new", player, ""));
+    assert_eq!(host.out.last().unwrap(), "send Alice: ok");
+}
+
+#[test]
 fn scripts_replace_and_share_functions() {
     let mut eng = Engine::default();
     let mut m = Mock::new();

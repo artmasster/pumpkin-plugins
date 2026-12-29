@@ -159,20 +159,12 @@ impl Default for Config {
     }
 }
 
-fn load_config() -> Config {
-    let mut cfg: Config = c::load_config("config.toml");
+fn cleaned(mut cfg: Config) -> Config {
     cfg.flush_interval = cfg.flush_interval.clamp(1, 60);
     cfg.max_lookup_rows = cfg.max_lookup_rows.clamp(10, 100_000);
     cfg.page_size = cfg.page_size.clamp(1, 50);
     cfg.max_radius = cfg.max_radius.clamp(1, 100_000);
     cfg.tick_ms = cfg.tick_ms.clamp(1, 40);
-    // `load_config` adds missing top-level options to an older file; the switches under [log] are
-    // one level down, so an older file gets the new ones here
-    let on_disk = std::fs::read_to_string(c::data_path("config.toml")).ok().and_then(|t| t.parse::<toml::Table>().ok());
-    let known = toml::Table::try_from(cfg.log).unwrap_or_default();
-    if on_disk.is_some_and(|t| t.get("log").and_then(|l| l.as_table()).is_none_or(|have| known.keys().any(|k| !have.contains_key(k)))) {
-        c::save_config("config.toml", &cfg);
-    }
     cfg
 }
 
@@ -1840,8 +1832,13 @@ fn start(st: &mut State, server: &Server, owner: Owner, kind: Kind, mode: Mode, 
     if st.jobs.len() >= MAX_JOBS {
         return vec![msg(th, "&cมีงานค้นหาทำอยู่มากเกินไป ลองใหม่อีกครู่", "&cToo many jobs are running; try again in a moment")];
     }
-    // Only what is on disk can be found
-    flush(st);
+    if st.purge.is_some() {
+        return vec![msg(th, "&eกำลังลบประวัติเก่า รอให้เสร็จก่อน", "&eA purge is in progress. Please wait for it to finish")];
+    }
+    // Queries only see disk. Never change the world using a partial history.
+    if !flush(st) {
+        return vec![msg(th, "&cยังบันทึกประวัติไม่ครบ ตรวจพื้นที่ดิสก์แล้วลองใหม่", "&cCould not save all history. Check disk space and retry")];
+    }
     let mut run = Running { owner, kind, job: Job::new(&st.store, mode, query), title, started: Instant::now(), busy: Duration::ZERO };
     if drive(&mut run, &st.store, &mut st.ids, server, INLINE) {
         return finish(st, run);
@@ -1850,14 +1847,14 @@ fn start(st: &mut State, server: &Server, owner: Owner, kind: Kind, mode: Mode, 
     if kind == Kind::Inspect { Vec::new() } else { vec![msg(th, "&7กำลังทำงาน… จะแจ้งเมื่อเสร็จ", "&7Working… you will be told when it is done")] }
 }
 
-fn flush(st: &mut State) {
+fn flush(st: &mut State) -> bool {
     st.last_flush = Instant::now();
-    if st.store.buffered == 0 {
-        return;
-    }
+    if st.store.buffered == 0 { return true; }
     if let Err(e) = st.store.flush() {
         c::log_info(&format!("cannot write the log: {e}"));
+        return false;
     }
+    true
 }
 
 /// The line of a state id in the state table; asks the server for its name once.
@@ -2039,7 +2036,7 @@ fn on_tick(server: Server) {
             }
             st.purge = None;
         }
-    } else if st.cfg.retention_days > 0 && Instant::now() >= st.next_auto_purge {
+    } else if st.jobs.is_empty() && st.cfg.retention_days > 0 && Instant::now() >= st.next_auto_purge {
         st.next_auto_purge = Instant::now() + Duration::from_secs(3600);
         let first_kept = (now() / 86_400).saturating_sub(st.cfg.retention_days);
         let purge = Purge::new(&st.store, first_kept);
@@ -2333,6 +2330,9 @@ fn run(st: &mut State, player: Option<&Player>, server: &Server, w: &[String]) -
                 Ok(p) => p,
                 Err(e) => return vec![param_error(th, &e)],
             };
+            if p.page.is_some() || p.count {
+                return vec![msg(th, "&cถ้าต้องการนับหรือเลือกหน้า ให้ใช้ /co lookup", "&cUse /co lookup for #count or page numbers")];
+            }
             if (p.users.is_empty() && p.radius.is_none()) || p.time.is_none() {
                 return vec![msg(
                     th,
@@ -2382,11 +2382,7 @@ fn run(st: &mut State, player: Option<&Player>, server: &Server, w: &[String]) -
             if !can("purge") || player.is_some_and(|p| (p.get_permission_level() as u8) < 4) {
                 return denied();
             }
-            let p = match params::parse(rest) {
-                Ok(p) => p,
-                Err(e) => return vec![param_error(th, &e)],
-            };
-            let Some((older, _)) = p.time else {
+            let Some(older) = params::purge_age(rest) else {
                 return vec![msg(th, "&cวิธีใช้: /co purge t:<เวลา> &7เช่น t:30d = ลบข้อมูลที่เก่ากว่า 30 วัน", "&cUsage: /co purge t:<time> &7e.g. t:30d = delete data older than 30 days")];
             };
             let least = if player.is_some() { PURGE_MIN_PLAYER } else { PURGE_MIN_CONSOLE };
@@ -2399,6 +2395,9 @@ fn run(st: &mut State, player: Option<&Player>, server: &Server, w: &[String]) -
             }
             if st.purge.is_some() {
                 return vec![msg(th, "&cกำลังลบข้อมูลเก่าอยู่แล้ว", "&cA purge is already running")];
+            }
+            if !st.jobs.is_empty() {
+                return vec![msg(th, "&eรอให้ค้นหาหรือย้อนบล็อกเสร็จก่อน", "&eWait for active lookups or edits to finish")];
             }
             // Whole days only: a day goes when all of it is older than the limit
             let first_kept = (c::now_secs().saturating_sub(older) / 86_400) as u32;
@@ -2421,7 +2420,10 @@ fn run(st: &mut State, player: Option<&Player>, server: &Server, w: &[String]) -
             if !can("reload") {
                 return denied();
             }
-            st.cfg = load_config();
+            st.cfg = match c::reload_config(th) {
+                Ok(cfg) => cleaned(cfg),
+                Err(e) => return vec![e],
+            };
             st.next_auto_purge = Instant::now() + Duration::from_secs(5);
             if let Some(live) = try_lock(&LIVE).as_mut().and_then(|g| g.as_mut()) {
                 live.log = st.cfg.log;
@@ -2471,9 +2473,9 @@ impl Plugin for BlockLog {
 
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
-        let cfg = load_config();
+        let cfg = cleaned(c::load_config("config.toml"));
         let log = cfg.log;
-        let store = Store::open(&c::data_path(""));
+        let store = Store::open(&c::data_path("")).map_err(|e| format!("BlockLog cannot open its data: {e}"))?;
         *LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Live {
             tick: 0,
             log: cfg.log,

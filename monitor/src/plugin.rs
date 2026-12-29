@@ -15,7 +15,7 @@ use pumpkin_plugin_api::permissions::{FS_READ_DATA, FS_WRITE_DATA};
 use pumpkin_plugin_api::uuid::Uuid;
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Server, register_plugin};
 
-use crate::stats::{self, Config, Recording, Sample, Ticks};
+use crate::stats::{self, Config, Recording, Ticks};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NS: &str = "monitor";
@@ -164,17 +164,29 @@ fn entity_total(server: &Server) -> u32 {
 
 /// Write the report of a finished recording and tell whoever started it.
 fn finish_recording(st: &mut State, server: &Server) {
-    let Some((rec, who, _)) = st.recording.take() else { return };
+    let Some((mut rec, who, _)) = st.recording.take() else { return };
     let th = st.cfg.thai();
-    let (kinds, _, _, _) = entity_counts(server, "", false);
+    let end = now_ms();
+    let (kinds, _, count, cut) = entity_counts(server, "", false);
+    rec.sample(end, server.get_player_count(), count as u32);
     let pumpkin = server.get_sys_info().pumpkin_version;
-    let text = rec.report(now_ms(), VERSION, &pumpkin, &kinds);
+    let mut text = rec.report(end, VERSION, &pumpkin, &kinds);
+    if cut {
+        text.push_str(&format!("Entity counts at the end are limited to the first {count} entities.\n"));
+    }
     let dir = c::data_path("reports");
-    let name = format!("{}.txt", c::now_secs());
-    let ok = std::fs::create_dir_all(&dir).is_ok() && std::fs::write(dir.join(&name), text).is_ok();
+    let mut stamp = end;
+    while stamp < end.saturating_add(KEEP_REPORTS as u64) && dir.join(format!("{stamp}.txt")).exists() {
+        stamp += 1;
+    }
+    let name = format!("{stamp}.txt");
+    let ok = !dir.join(&name).exists() && c::files::write_atomic(&dir.join(&name), text.as_bytes()).is_ok();
     // Old reports go so the folder cannot grow without end
-    if let Ok(list) = std::fs::read_dir(&dir) {
-        let mut names: Vec<_> = list.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+    if ok && let Ok(list) = std::fs::read_dir(&dir) {
+        let mut names: Vec<_> = list.filter_map(Result::ok).map(|e| e.path()).filter(|p| {
+            p.extension().is_some_and(|x| x == "txt")
+                && p.file_stem().and_then(|x| x.to_str()).is_some_and(|s| matches!(s.len(), 10 | 13) && s.bytes().all(|b| b.is_ascii_digit()))
+        }).collect();
         names.sort();
         for old in names.iter().rev().skip(KEEP_REPORTS) {
             let _ = std::fs::remove_file(old);
@@ -247,7 +259,7 @@ fn command(st: &mut State, server: &Server, sender: &CommandSender, w: &[String]
             if pings.is_empty() {
                 return vec![format!("&7{}", tr(th, "ไม่มีผู้เล่นออนไลน์", "No players online"))];
             }
-            let mean = pings.iter().sum::<u32>() / pings.len() as u32;
+            let mean = pings.iter().copied().map(u64::from).sum::<u64>() / pings.len() as u64;
             let (min, max) = (pings.iter().min().copied().unwrap_or(0), pings.iter().max().copied().unwrap_or(0));
             vec![format!(
                 "&7ping {} &f{} &7{}: {} &f{mean} ms &7({} &f{min}&7, {} &f{}&7, {} &f{max}&7)",
@@ -327,7 +339,10 @@ fn command(st: &mut State, server: &Server, sender: &CommandSender, w: &[String]
             }
         }
         "reload" => {
-            st.cfg = load();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
             vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))]
         }
         "version" => vec![format!("&fMonitor {VERSION}")],
@@ -388,17 +403,7 @@ impl EventHandler<ServerTickEndEvent> for OnTickEnd {
             rec.tick(now, e.tick, ms);
             if now >= *next_sample {
                 *next_sample = now + 5_000;
-                let last = st.ticks.last_seconds(5);
-                let ticks: u32 = last.iter().map(|s| u32::from(s.ticks)).sum();
-                let sum: f32 = last.iter().map(|s| s.sum_ms).sum();
-                rec.samples.push(Sample {
-                    at_secs: now.saturating_sub(rec.started_ms) / 1000,
-                    tps: ticks as f32 / last.len().max(1) as f32,
-                    mean_ms: sum / ticks.max(1) as f32,
-                    max_ms: last.iter().map(|s| s.max_ms).fold(0.0, f32::max),
-                    players: server.get_player_count(),
-                    entities: entity_total(&server),
-                });
+                rec.sample(now, server.get_player_count(), entity_total(&server));
             }
             done = now >= rec.until_ms;
         }
@@ -455,7 +460,10 @@ impl Plugin for MonitorPlugin {
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> Result<(), String> {
+    fn on_unload(&self, context: Context) -> Result<(), String> {
+        if let Some(mut guard) = try_lock() && let Some(st) = guard.as_mut() && st.recording.is_some() {
+            finish_recording(st, &context.get_server());
+        }
         c::remove_file("status.json");
         Ok(())
     }

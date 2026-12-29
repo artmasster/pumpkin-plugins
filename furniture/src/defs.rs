@@ -117,6 +117,10 @@ pub fn parse_kinds(file: &str, text: &str, out: &mut Vec<Note>) -> Vec<Kind> {
             return Vec::new();
         }
     };
+    from_table(file, table, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, out: &mut Vec<Note>) -> Vec<Kind> {
     let mut list = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");

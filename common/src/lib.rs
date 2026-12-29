@@ -3,14 +3,19 @@
 #[cfg(feature = "http")]
 pub mod http;
 pub mod deeds;
+pub mod files;
 pub mod game;
+pub mod inventory;
 pub mod items;
+mod json;
 pub mod names;
 pub mod particles;
 pub mod sha1;
 pub mod tables;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use pumpkin_plugin_api::command::{
@@ -113,43 +118,46 @@ pub fn typed_words(request: &SuggestionRequest) -> Vec<String> {
     }
 }
 
-/// Load a TOML config from the data folder, writing the defaults when it is missing.
-/// Unknown keys are ignored and missing keys take their default, so old files keep working;
-/// a file that lacks options of this version is rewritten with them (comments are not kept).
+/// Initial startup can use defaults without destroying a malformed file.
+/// A reload must call try_config first and leave the live settings alone on error.
 pub fn load_config<T: Serialize + DeserializeOwned + Default>(rel: &str) -> T {
-    let path = data_path(rel);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match toml::from_str::<T>(&text) {
-            Ok(cfg) => {
-                // A newer plugin version has more options: add them to the file so owners can see them
-                if let (Ok(full), Ok(have)) = (toml::to_string_pretty(&cfg), text.parse::<toml::Table>()) {
-                    let known = full.parse::<toml::Table>().unwrap_or_default();
-                    if known.keys().any(|k| !have.contains_key(k)) {
-                        let _ = write_atomic(&path, full.as_bytes());
-                    }
-                }
-                cfg
-            }
-            Err(e) => {
-                tracing::warn!("{rel}: {e}; using defaults");
-                T::default()
-            }
-        },
-        Err(_) => {
-            let cfg = T::default();
-            if let Ok(text) = toml::to_string_pretty(&cfg) {
-                let _ = write_atomic(&path, text.as_bytes());
-            }
-            cfg
-        }
+    try_config(rel).unwrap_or_else(|e| {
+        tracing::warn!("{e}: using defaults in memory, file unchanged");
+        T::default()
+    })
+}
+
+pub fn try_config<T: Serialize + DeserializeOwned + Default>(rel: &str) -> Result<T, String> {
+    files::read_config(&data_path(rel), T::default)
+}
+
+pub fn save_error(th: bool) -> String {
+    if th {
+        "&cบันทึกไม่สำเร็จ ยังใช้ข้อมูลเดิมอยู่ กรุณาลองอีกครั้ง".to_owned()
+    } else {
+        "&cSave failed. Previous data is unchanged. Please try again.".to_owned()
     }
 }
 
-/// Write a TOML config to the data folder (after a command changed it).
-pub fn save_config<T: Serialize>(rel: &str, cfg: &T) -> bool {
-    match toml::to_string_pretty(cfg) {
-        Ok(text) => write_atomic(&data_path(rel), text.as_bytes()).is_ok(),
-        Err(_) => false,
+pub fn reload_error(th: bool, error: &str) -> String {
+    if th {
+        format!("&cอ่าน {error} ไม่ได้ ยังใช้ค่าเดิมอยู่ กรุณาแก้ไฟล์แล้วโหลดใหม่")
+    } else {
+        format!("&cCould not read {error}. Previous settings are still active. Fix the file and reload.")
+    }
+}
+
+pub fn reload_config<T: Serialize + DeserializeOwned + Default>(th: bool) -> Result<T, String> {
+    try_config("config.toml").map_err(|e| reload_error(th, &e))
+}
+
+pub fn reload_or_reply<T: Serialize + DeserializeOwned + Default>(sender: &CommandSender, th: bool) -> Option<T> {
+    match reload_config(th) {
+        Ok(cfg) => Some(cfg),
+        Err(error) => {
+            reply(sender, &error);
+            None
+        }
     }
 }
 
@@ -172,23 +180,76 @@ pub fn plain(text: &str) -> String {
     out
 }
 
-/// Read JSON state from the data folder.
-pub fn load_json<T: DeserializeOwned>(rel: &str) -> Option<T> {
-    let text = std::fs::read_to_string(data_path(rel)).ok()?;
-    serde_json::from_str(&text).ok()
+// A fallback for optional data must never be saved over unreadable state.
+// Keep the original until a successful read, even on unload or a periodic save.
+static UNREADABLE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+pub fn try_json<T: DeserializeOwned>(rel: &str) -> Result<Option<T>, String> {
+    let path = data_path(rel);
+    let result = json::read(&path);
+    let mut blocked = UNREADABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Err(error) = &result {
+        if blocked.insert(path) {
+            tracing::error!("Could not read {error}. Writes to this file are suspended until it is read successfully.");
+        }
+    } else {
+        blocked.remove(&path);
+    }
+    result
 }
 
-/// Write JSON state to the data folder atomically.
+/// A new server starts with empty state. A broken save is a load error.
+pub fn load_state<T: DeserializeOwned + Default>(rel: &str) -> Result<T, String> {
+    Ok(try_json(rel)?.unwrap_or_default())
+}
+
+pub fn load_json<T: DeserializeOwned>(rel: &str) -> Option<T> {
+    try_json(rel).ok().flatten()
+}
+
 pub fn save_json<T: Serialize>(rel: &str, value: &T) -> bool {
-    match serde_json::to_vec_pretty(value) {
-        Ok(bytes) => write_atomic(&data_path(rel), &bytes).is_ok(),
-        Err(_) => false,
+    let path = data_path(rel);
+    if UNREADABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&path) {
+        return false;
+    }
+    let result = serde_json::to_vec_pretty(value)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| files::write_atomic(&path, &bytes));
+    if let Err(e) = result {
+        tracing::error!("Could not save {rel} ({e})");
+        return false;
+    }
+    true
+}
+
+pub fn remove_file(rel: &str) {
+    let path = data_path(rel);
+    if UNREADABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&path) {
+        return;
+    }
+    if let Err(e) = std::fs::remove_file(path) && e.kind() != std::io::ErrorKind::NotFound {
+        tracing::warn!("Could not remove {rel} ({e})");
     }
 }
 
-/// Remove a state file from the data folder.
-pub fn remove_file(rel: &str) {
-    let _ = std::fs::remove_file(data_path(rel));
+#[cfg(test)]
+#[test]
+fn invalid_state_does_not_become_a_fresh_world_on_autosave() {
+    let path = std::env::temp_dir().join(format!("mcsv-test-state-{}.json", std::process::id()));
+    let rel = path.to_str().unwrap();
+    let file = std::fs::File::create_new(&path).unwrap();
+    drop(file);
+    std::fs::write(&path, "[42,").unwrap();
+    assert!(load_state::<Vec<u32>>(rel).is_err());
+    assert!(!save_json(rel, &Vec::<u32>::new()));
+    remove_file(rel);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[42,");
+    std::fs::write(&path, "[42]").unwrap();
+    assert_eq!(load_state::<Vec<u32>>(rel).unwrap(), vec![42]);
+    assert!(save_json(rel, &[7]));
+    assert_eq!(load_state::<Vec<u32>>(rel).unwrap(), vec![7]);
+    remove_file(rel);
+    assert_eq!(load_state::<Vec<u32>>(rel).unwrap(), Vec::<u32>::new());
 }
 
 /// The panel shows a plugin as running while `status.json` is in its data folder with a load time
@@ -200,15 +261,6 @@ pub fn mark_running(version: &str) {
 /// The plugin is no longer running: call in `on_unload`.
 pub fn mark_stopped() {
     remove_file("status.json");
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
 }
 
 /// Seconds since the Unix epoch.
@@ -252,9 +304,12 @@ pub fn ipc(recipient: &str, message: &serde_json::Value) -> Option<serde_json::V
 
 /// Fill `%placeholders%` (`%player_name%`, `%basics_balance%`, …) through the Placeholders plugin.
 /// `player` is the name of the player the text is for, if any. The texts come back as they are
-/// when none has a `%`, when Placeholders is not installed, or when it is busy.
+/// when there are no placeholders, when Placeholders is not installed, or when it is busy.
 pub fn placeholders_many(texts: &[String], player: Option<&str>) -> Vec<String> {
-    if !texts.iter().any(|t| t.contains('%')) {
+    if texts.len() > 64 {
+        return texts.chunks(64).flat_map(|batch| placeholders_many(batch, player)).collect();
+    }
+    if !texts.iter().any(|t| t.contains('%') || (t.contains('{') && t.contains('_') && t.contains('}'))) {
         return texts.to_vec();
     }
     let answer = ipc("placeholders", &serde_json::json!({ "kind": "parse_many", "texts": texts, "player": player }));
@@ -296,14 +351,13 @@ fn component(id: u16) -> Option<pumpkin_plugin_api::data_components::DataCompone
 
 /// A stack of `count` of an item [`items`] described. `None` when this server has no such item.
 pub fn make_stack(item: &items::Item, count: u8) -> Option<pumpkin_plugin_api::ItemStack> {
+    if item.lossy || count == 0 { return None; }
     let stack = pumpkin_plugin_api::ItemStack::new(&format!("minecraft:{}", item.name), count);
     if stack.get_registry_key().trim_start_matches("minecraft:") != item.name || stack.get_count() == 0 {
         return None;
     }
     for (id, value) in &item.parts {
-        if let Some(kind) = component(*id) {
-            stack.set_component(kind, value);
-        }
+        stack.set_component(component(*id)?, value);
     }
     Some(stack)
 }

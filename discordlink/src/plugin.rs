@@ -134,6 +134,17 @@ fn build_send(st: &State) -> Option<(Request, usize)> {
     Some((request.header("user-agent", AGENT), out.lines))
 }
 
+fn retry_send(st: &mut State, lines: usize, now: u64, error: &str) {
+    st.send_failures += 1;
+    if st.send_failures >= 3 {
+        st.outbox.sent(lines);
+        st.outbox.dropped += lines as u64;
+        st.send_failures = 0;
+    }
+    st.next_send_ms = now + 5_000;
+    fail(st, &format!("send: {error}"));
+}
+
 /// A message from the channel reaches the game (or answers `!list`).
 fn deliver(st: &mut State, server: &Server, m: bridge::Incoming) {
     let th = st.cfg.thai();
@@ -200,33 +211,27 @@ fn on_tick(server: Server) {
                     st.last_ok_ms = now;
                 }
                 Ok(r) if r.status == 429 => st.next_send_ms = now + bridge::retry_after(&r.body) * 1000,
+                Ok(r) if r.status >= 500 || r.status == 408 => retry_send(st, lines, now, &explain(&r)),
                 Ok(r) => {
                     // Refused for good: these lines will never be accepted, and the next ones should wait
                     st.outbox.sent(lines);
+                    st.outbox.dropped += lines as u64;
+                    st.send_failures = 0;
                     st.next_send_ms = now + if matches!(r.status, 401 | 403 | 404) { 30_000 } else { SEND_GAP_MS };
                     fail(st, &format!("send: {}", explain(&r)));
                 }
-                Err(e) => {
-                    st.send_failures += 1;
-                    if st.send_failures >= 3 {
-                        st.outbox.sent(lines);
-                        st.send_failures = 0;
-                    }
-                    st.next_send_ms = now + 5_000;
-                    fail(st, &format!("send: {e}"));
-                }
+                Err(e) => retry_send(st, lines, now, &e),
             }
         }
     }
     if st.send.is_none() && now >= st.next_send_ms && st.cfg.can_send() {
         if let Some((request, lines)) = build_send(st) {
             match http::start(request) {
-                Ok(flight) => st.send = Some((flight, lines)),
-                Err(e) => {
-                    st.outbox.sent(lines);
-                    st.next_send_ms = now + 5_000;
-                    fail(st, &format!("send: {e}"));
+                Ok(flight) => {
+                    st.outbox.reserve(lines);
+                    st.send = Some((flight, lines));
                 }
+                Err(e) => retry_send(st, lines, now, &e),
             }
         }
     }
@@ -422,12 +427,35 @@ fn admin(st: &mut State, w: &[String]) -> Vec<String> {
             out
         }
         "reload" => {
-            let old_queue = std::mem::take(&mut st.outbox);
-            let (sent, received) = (st.sent, st.received);
-            *st = fresh(load());
-            st.outbox = old_queue;
-            st.sent = sent;
-            st.received = received;
+            let cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
+            let mut next = fresh(cfg);
+            if st.cfg.same_destination(&next.cfg) {
+                next.outbox = std::mem::take(&mut st.outbox);
+                next.send = st.send.take();
+                next.next_send_ms = st.next_send_ms;
+                next.send_failures = st.send_failures;
+            } else {
+                next.outbox.dropped = st.outbox.dropped + st.outbox.len() as u64;
+            }
+            if st.cfg.same_channel(&next.cfg) {
+                if st.cfg.chat_to_game == next.cfg.chat_to_game && st.cfg.list_command == next.cfg.list_command {
+                    next.last_id = st.last_id;
+                    next.next_read_ms = st.next_read_ms;
+                }
+                if st.cfg.command_channel_id == next.cfg.command_channel_id && st.cfg.command_user_ids == next.cfg.command_user_ids {
+                    next.cmd_last_id = st.cmd_last_id;
+                    next.next_cmd_ms = st.next_cmd_ms;
+                }
+                next.next_topic_ms = st.next_topic_ms;
+                next.last_topic = std::mem::take(&mut st.last_topic);
+            }
+            next.sent = st.sent;
+            next.received = st.received;
+            next.commands_run = st.commands_run;
+            *st = next;
             st.greeted = true;
             let th = st.cfg.thai();
             let mut out = vec![format!("&a{}", tr(th, "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))];

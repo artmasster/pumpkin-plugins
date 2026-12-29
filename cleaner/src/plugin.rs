@@ -8,7 +8,7 @@ use pumpkin_plugin_api::commands::CommandHandler;
 use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLevel};
 use pumpkin_plugin_api::permissions::{FS_READ_DATA, FS_WRITE_DATA};
 use pumpkin_plugin_api::scheduler::SchedulerExt;
-use pumpkin_plugin_api::world::Entity;
+use pumpkin_plugin_api::world::{Entity, MobData};
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Server, register_plugin};
 
 use crate::plan::{self, Config, Seen};
@@ -58,8 +58,27 @@ fn announce(server: &Server, st: &State, line: &str) {
     c::log_info(&c::plain(line));
 }
 
-/// Everything in every world that is not a player, with the handle to remove it.
-fn look(server: &Server) -> (Vec<Seen>, Vec<Entity>, Vec<String>, bool) {
+enum Scan { Clear, Check, Hostile, Cap, Limit }
+
+/// Protect riders, occupied mounts and entities owned by other plugins even with keep-named off.
+fn protected(e: &Entity, kind: &str) -> bool {
+    if e.is_invulnerable() || matches!(kind, "text_display" | "item_display" | "block_display" | "interaction") {
+        return true;
+    }
+    if e.get_vehicle().is_some() || !e.get_passengers().is_empty() {
+        return true;
+    }
+    if matches!(kind, "cat" | "wolf") {
+        return match e.as_mob().map(|m| m.get_mob_data()) {
+            Some(MobData::Wolf(d)) => d.is_tamed || d.owner.is_some(),
+            Some(MobData::Cat(d)) => d.is_tamed || d.owner.is_some(),
+            _ => true,
+        };
+    }
+    e.is_living() && e.has_custom_data("mobs", "mob")
+}
+
+fn look(server: &Server, cfg: &Config, scan: Scan) -> (Vec<Seen>, Vec<Entity>, Vec<String>, bool) {
     let mut seen = Vec::new();
     let mut handles = Vec::new();
     let mut worlds = Vec::new();
@@ -75,13 +94,28 @@ fn look(server: &Server) -> (Vec<Seen>, Vec<Entity>, Vec<String>, bool) {
             if kind == "player" {
                 continue;
             }
-            let pos = e.get_position();
+            let candidate = match scan {
+                Scan::Clear | Scan::Check => cfg.remove.contains(&kind),
+                Scan::Hostile => plan::HOSTILE.contains(&kind.as_str()),
+                Scan::Cap => plan::is_wild(&kind),
+                Scan::Limit => cfg.limited.contains(&kind),
+            };
+            if !candidate && !matches!(scan, Scan::Check) {
+                continue;
+            }
+            let chunk = if matches!(scan, Scan::Check | Scan::Limit) {
+                let pos = e.get_position();
+                ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4)
+            } else {
+                (0, 0)
+            };
             seen.push(Seen {
+                protected: candidate && protected(&e, &kind),
                 kind,
                 named: e.get_custom_name().is_some(),
                 age_secs: (e.get_ticks_lived().max(0) / 20) as u64,
                 world: wi,
-                chunk: ((pos.0.floor() as i32) >> 4, (pos.2.floor() as i32) >> 4),
+                chunk,
             });
             handles.push(e);
         }
@@ -90,16 +124,18 @@ fn look(server: &Server) -> (Vec<Seen>, Vec<Entity>, Vec<String>, bool) {
 }
 
 fn remove(handles: &[Entity], picks: &[usize]) -> usize {
+    let mut count = 0;
     for i in picks {
         if let Some(e) = handles.get(*i) {
             e.remove();
+            count += 1;
         }
     }
-    picks.len()
+    count
 }
 
 fn clear(st: &mut State, server: &Server) -> usize {
-    let (seen, handles, _, _) = look(server);
+    let (seen, handles, _, _) = look(server, &st.cfg, Scan::Clear);
     let n = remove(&handles, &plan::pick_clear(&st.cfg, &seen));
     st.removed_total += n as u64;
     if st.cfg.interval > 0 {
@@ -133,14 +169,14 @@ fn on_tick(server: Server) {
         }
     }
     if st.cfg.mob_cap > 0 && st.secs % 10 == 0 {
-        let (seen, handles, _, _) = look(&server);
+        let (seen, handles, _, _) = look(&server, &st.cfg, Scan::Cap);
         let n = remove(&handles, &plan::pick_over_cap(&st.cfg, &seen));
         st.removed_total += n as u64;
         st.capped += n as u64;
     }
     // A full look at every entity: once a minute is plenty
     if st.cfg.chunk_limit > 0 && st.secs % 60 == 0 {
-        let (seen, handles, _, _) = look(&server);
+        let (seen, handles, _, _) = look(&server, &st.cfg, Scan::Limit);
         let n = remove(&handles, &plan::pick_over_limit(&st.cfg, &seen));
         if n > 0 {
             st.removed_total += n as u64;
@@ -158,19 +194,19 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> Vec<String> {
             Vec::new()
         }
         "killmobs" => {
-            let (seen, handles, _, _) = look(server);
+            let (seen, handles, _, _) = look(server, &st.cfg, Scan::Hostile);
             let n = remove(&handles, &plan::pick_hostile(&seen));
             st.removed_total += n as u64;
             vec![format!("&a{} &f{n} &a{}", tr(th, "ลบมอนสเตอร์แล้ว", "Removed"), tr(th, "ตัว", "hostile mobs"))]
         }
         "check" => {
-            let (seen, _, worlds, cut) = look(server);
+            let (seen, _, worlds, cut) = look(server, &st.cfg, Scan::Check);
             let mut out = Vec::new();
             for (wi, name) in worlds.iter().enumerate() {
                 let here: Vec<&Seen> = seen.iter().filter(|e| e.world == wi).collect();
                 let items = here.iter().filter(|e| e.kind == "item").count();
                 let orbs = here.iter().filter(|e| e.kind == "experience_orb").count();
-                let would = here.iter().filter(|e| st.cfg.remove.contains(&e.kind) && e.age_secs >= st.cfg.min_age && !(st.cfg.keep_named && e.named)).count();
+                let would = here.iter().filter(|e| plan::clearable(&st.cfg, e)).count();
                 let mut chunks: HashMap<(i32, i32), u32> = HashMap::new();
                 for e in &here {
                     *chunks.entry(e.chunk).or_default() += 1;
@@ -210,7 +246,10 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> Vec<String> {
             out
         }
         "reload" => {
-            st.cfg = load();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
             st.next_at = if st.cfg.interval > 0 { c::now_secs() + st.cfg.interval } else { 0 };
             st.last_left = st.cfg.interval;
             vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))]

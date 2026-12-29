@@ -80,16 +80,18 @@ impl Config {
     /// Settings a server can run with: bounded numbers, usable groups, one default group.
     pub fn cleaned(mut self) -> Self {
         self.interval = self.interval.clamp(1, 60);
-        self.groups.retain(|g| valid_group(&g.name));
-        self.groups.dedup_by(|a, b| a.name == b.name);
+        let mut names = std::collections::HashSet::new();
+        self.groups.retain(|g| valid_group(&g.name) && names.insert(g.name.clone()));
         self.groups.truncate(64);
-        if !self.groups.iter().any(|g| g.default) {
-            self.groups.push(Group { name: "default".into(), default: true, ..Default::default() });
-            self.groups.dedup_by(|a, b| a.name == b.name);
-            if let Some(last) = self.groups.last_mut() {
-                last.default = true;
-            }
-        }
+        // Preserve the configured priority of named groups. A catch-all belongs last.
+        let fallback = self.groups.iter().position(|g| g.default)
+            .or_else(|| self.groups.iter().position(|g| g.name == "default"));
+        let mut fallback = fallback.map(|i| self.groups.remove(i))
+            .unwrap_or_else(|| Group { name: "default".into(), ..Default::default() });
+        for group in &mut self.groups { group.default = false; }
+        self.groups.truncate(63);
+        fallback.default = true;
+        self.groups.push(fallback);
         self.sidebar.lines.truncate(15);
         self.header.truncate(64);
         self.footer.truncate(64);
@@ -190,6 +192,20 @@ mod tests {
         assert_eq!(c.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["mod", "default"]);
         assert!(c.groups[1].default);
         assert_eq!(c.group_index(0, |_| false), 1);
+    }
+
+    #[test]
+    fn repeated_groups_and_early_defaults_cannot_hide_ranked_groups() {
+        let cfg = Config {
+            groups: ["default", "vip", "staff", "vip", "helper"].into_iter().map(|id|
+                Group { name: id.into(), default: matches!(id, "default" | "helper"), ..Group::default() }
+            ).collect(),
+            ..Config::default()
+        }.cleaned();
+        assert_eq!(cfg.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["vip", "staff", "helper", "default"]);
+        assert_eq!(cfg.groups.iter().filter(|g| g.default).count(), 1);
+        assert_eq!(cfg.group_index(0, |g| g == "staff"), 1);
+        assert_eq!(cfg.group_index(0, |_| false), 3);
     }
 
     #[test]

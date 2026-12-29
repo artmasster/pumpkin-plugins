@@ -81,9 +81,19 @@ impl Ticks {
     /// A tick that ended at `now_ms` and took `ms`. Returns true when it counts as a spike.
     pub fn push(&mut self, now_ms: u64, tick: i32, ms: f32, spike_ms: f32) -> bool {
         let sec = now_ms / 1000;
-        if self.total == 0 {
+        if self.total == 0 || sec < self.current_sec {
+            // A clock correction must not fold new ticks into a future second.
+            self.seconds.clear();
+            self.current = Second::default();
             self.current_sec = sec;
             self.partial = true;
+        }
+        if sec - self.current_sec > SECONDS as u64 {
+            self.seconds.clear();
+            self.seconds.resize(SECONDS, Second::default());
+            self.current = Second::default();
+            self.current_sec = sec;
+            self.partial = false;
         }
         // Close the seconds that have passed; a frozen server leaves seconds with no tick at all
         while self.current_sec < sec {
@@ -97,10 +107,6 @@ impl Ticks {
             }
             self.current = Second::default();
             self.current_sec += 1;
-            // After a very long stall there is nothing to learn from more empty seconds
-            if sec - self.current_sec > SECONDS as u64 {
-                self.current_sec = sec;
-            }
         }
         self.current.ticks = self.current.ticks.saturating_add(1);
         self.current.sum_ms += ms;
@@ -161,6 +167,8 @@ pub struct Recording {
     pub slowest: Vec<Spike>,
     pub ticks: u64,
     pub sum_ms: f64,
+    window_ms: u64,
+    window: Second,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,18 +183,40 @@ pub struct Sample {
 
 impl Recording {
     pub fn new(now_ms: u64, secs: u64) -> Self {
-        Self { started_ms: now_ms, until_ms: now_ms + secs * 1000, samples: Vec::new(), slowest: Vec::new(), ticks: 0, sum_ms: 0.0 }
+        Self {
+            started_ms: now_ms, until_ms: now_ms.saturating_add(secs.saturating_mul(1000)),
+            samples: Vec::new(), slowest: Vec::new(), ticks: 0, sum_ms: 0.0,
+            window_ms: now_ms, window: Second::default(),
+        }
     }
 
     pub fn tick(&mut self, now_ms: u64, tick: i32, ms: f32) {
         self.ticks += 1;
         self.sum_ms += f64::from(ms);
+        self.window.ticks = self.window.ticks.saturating_add(1);
+        self.window.sum_ms += ms;
+        self.window.max_ms = self.window.max_ms.max(ms);
         // Keep the 20 slowest
         if self.slowest.len() < 20 || self.slowest.last().is_some_and(|s| ms > s.ms) {
             self.slowest.push(Spike { at_ms: now_ms, tick, ms });
             self.slowest.sort_by(|a, b| b.ms.total_cmp(&a.ms));
             self.slowest.truncate(20);
         }
+    }
+
+    /// Use only ticks actually observed since the previous sample. A delayed
+    /// tick belongs to this recording and its entire stall counts toward TPS.
+    pub fn sample(&mut self, now_ms: u64, players: u32, entities: u32) {
+        if self.window.ticks == 0 || now_ms <= self.window_ms { return; }
+        let w = std::mem::take(&mut self.window);
+        let elapsed = (now_ms - self.window_ms) as f32 / 1000.0;
+        self.window_ms = now_ms;
+        self.samples.push(Sample {
+            at_secs: now_ms.saturating_sub(self.started_ms) / 1000,
+            tps: f32::from(w.ticks) / elapsed,
+            mean_ms: w.sum_ms / f32::from(w.ticks),
+            max_ms: w.max_ms, players, entities,
+        });
     }
 
     /// The report file. `counts` = entity types and how many, biggest first.
@@ -281,6 +311,38 @@ mod tests {
         assert!(tps < 11.0, "{tps}");
         assert_eq!(t.spikes().first().map(|s| s.tick), Some(200));
         assert_eq!(t.total, 201);
+    }
+
+    #[test]
+    fn stale_history_expires_and_reversed_clocks_restart_the_window() {
+        let mut t = Ticks::default();
+        for sec in 0..5 {
+            t.push(sec * 1000, 1, 1.0, 10.0);
+        }
+        assert_eq!(t.tps(5), Some(1.0));
+        t.push(5_000_000, 2, 1.0, 10.0);
+        assert_eq!(t.tps(900), Some(0.0));
+        assert_eq!(t.last_seconds(1000).len(), 900);
+        t.push(50_000, 3, 1.0, 10.0);
+        assert_eq!(t.tps(5), None);
+        t.push(51_000, 4, 1.0, 10.0);
+        t.push(52_000, 5, 1.0, 10.0);
+        assert_eq!(t.tps(5), Some(1.0));
+    }
+
+    #[test]
+    fn samples_account_for_delays_and_do_not_double_count_the_final_tick() {
+        let mut r = Recording::new(1234, 60);
+        r.tick(1500, 10, 8.0);
+        r.tick(9234, 11, 120.0);
+        r.sample(9234, 2, 7);
+        assert_eq!(r.samples[0], Sample { at_secs: 8, tps: 0.25, mean_ms: 64.0, max_ms: 120.0, players: 2, entities: 7 });
+        r.tick(9734, 12, 3.0);
+        r.sample(9734, 1, 8);
+        r.sample(9834, 0, 0);
+        assert_eq!(r.samples.len(), 2);
+        assert_eq!(r.samples[1].tps, 2.0);
+        assert_eq!(r.samples[1].max_ms, 3.0);
     }
 
     #[test]

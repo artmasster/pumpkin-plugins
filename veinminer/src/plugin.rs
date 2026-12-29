@@ -3,8 +3,8 @@
 //! The first block breaks as the game breaks it. The rest of the vein is broken the tick after,
 //! by this plugin: Pumpkin 0.2.2 cannot drop items from a plugin, so their drops go into the
 //! inventory (the game's usual drop; the block itself with Silk Touch; Fortune is not counted),
-//! and the vein stops where the inventory has no room or the tool would break. Land of the Claims
-//! plugin that the player may not build on is left alone. These blocks fire no break event, so
+//! and the vein stops where the inventory has no room or the tool would break. Claims and Regions
+//! are checked before following each connected block. These blocks fire no break event, so
 //! other plugins (Jobs, Skills, BlockLog) do not hear of them.
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -30,6 +30,8 @@ const FILE: &str = "off.json";
 
 struct Job {
     player: String,
+    world: String,
+    tool: String,
     start: (i32, i32, i32),
     family: Family,
 }
@@ -96,26 +98,32 @@ fn mine(st: &State, server: &Server, job: &Job) {
     let inv = p.get_inventory();
     let Some(tool) = inv.get_item_in_hand(Hand::Right) else { return };
     let tool_kind = c::game::kind_of(&tool);
-    if !job.family.tool_fits(&tool_kind) {
+    if st.off.contains(&job.player) || p.get_world().get_dimension() != job.world || job.tool != tool_kind
+        || !matches!(p.get_gamemode(), GameMode::Survival | GameMode::Creative) || !p.has_permission(&format!("{NS}:use"))
+    {
         return;
     }
     let silk = tool.get_enchantments().iter().any(|e| matches!(e.enchantment, Enchantment::SilkTouch));
     let world = p.get_world();
     let name_at = |pos: (i32, i32, i32)| c::deeds::bare(&world.get_block_state(BlockPos { x: pos.0, y: pos.1, z: pos.2 }).block_name);
     let family = &job.family;
-    let mut same = |pos: (i32, i32, i32)| st.cfg.family(&name_at(pos)).as_ref() == Some(family);
+    // A later event handler may have cancelled the original break.
+    let mut access = c::game::Build::new(&p);
+    if st.cfg.family(&name_at(job.start)).as_ref() == Some(family) || !access.allowed(job.start) {
+        return;
+    }
+    let mut same = |pos: (i32, i32, i32)| st.cfg.family(&name_at(pos)).as_ref() == Some(family) && access.allowed(pos);
     let blocks = defs::vein(job.start, st.cfg.max_blocks as usize - 1, &mut same);
     if blocks.is_empty() {
         return;
     }
     // How much wear the tool can still take
     let damage = tool.get_components().iter().find(|comp| matches!(comp.component, DataComponent::Damage)).map_or(0, |comp| read_varint(&comp.value));
-    let mut budget = match (st.cfg.wear_tool, defs::max_damage(&tool_kind)) {
-        (true, Some(max)) => max.saturating_sub(damage + 1),
+    let creative = matches!(p.get_gamemode(), GameMode::Creative);
+    let mut budget = match (st.cfg.wear_tool && !creative, defs::max_damage(&tool_kind)) {
+        (true, Some(max)) => max.saturating_sub(damage.saturating_add(1)),
         _ => u32::MAX,
     };
-    let creative = matches!(p.get_gamemode(), GameMode::Creative);
-    let mut allowed_columns: Vec<((i32, i32), bool)> = Vec::new();
     let mut broken = 0u32;
     let mut stopped = None;
     for pos in blocks {
@@ -123,19 +131,8 @@ fn mine(st: &State, server: &Server, job: &Job) {
             stopped = Some(msg(th, "&6หยุดก่อนเครื่องมือพัง", "&6Stopped before your tool breaks"));
             break;
         }
-        let column = (pos.0, pos.2);
-        let allowed = match allowed_columns.iter().find(|(c, _)| *c == column) {
-            Some((_, a)) => *a,
-            None => {
-                let a = c::game::may(&p, f64::from(pos.0), f64::from(pos.2), "build").is_ok();
-                allowed_columns.push((column, a));
-                a
-            }
-        };
-        if !allowed {
-            continue;
-        }
         let block = name_at(pos);
+        if st.cfg.family(&block).as_ref() != Some(family) { continue; }
         if !creative {
             let (item, count) = if silk { (format!("minecraft:{block}"), 1) } else { (defs::default_drop(&block), drop_count(&block)) };
             if c::game::give_game(&p, &item, count) > 0 {
@@ -178,7 +175,7 @@ struct OnBreak;
 impl EventHandler<BlockBreakEvent> for OnBreak {
     fn handle(&self, _server: Server, e: Data<BlockBreakEvent>) -> Data<BlockBreakEvent> {
         let Some(p) = &e.player else { return e };
-        if e.cancelled || matches!(p.get_gamemode(), GameMode::Spectator) {
+        if e.cancelled || !matches!(p.get_gamemode(), GameMode::Survival | GameMode::Creative) {
             return e;
         }
         let Some(mut guard) = try_lock() else { return e };
@@ -188,9 +185,13 @@ impl EventHandler<BlockBreakEvent> for OnBreak {
             return e;
         }
         let Some(family) = st.cfg.family(&c::deeds::bare(&e.block)) else { return e };
-        let fits = p.get_inventory().get_item_in_hand(Hand::Right).is_some_and(|t| family.tool_fits(&c::game::kind_of(&t)));
-        if fits && st.jobs.len() < 64 {
-            st.jobs.push(Job { player: me, start: (e.block_pos.x, e.block_pos.y, e.block_pos.z), family });
+        let Some(held) = p.get_inventory().get_item_in_hand(Hand::Right) else { return e };
+        let tool = c::game::kind_of(&held);
+        if family.tool_fits(&tool) && st.jobs.len() < 64 {
+            st.jobs.push(Job {
+                player: me, world: p.get_world().get_dimension(), tool,
+                start: (e.block_pos.x, e.block_pos.y, e.block_pos.z), family,
+            });
         }
         e
     }
@@ -200,20 +201,34 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
     let th = st.cfg.thai();
     match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("reload") if c::has_perm(sender, &format!("{NS}:admin")) => {
-            st.cfg = c::load_config::<Config>("config.toml").cleaned();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
+            st.jobs.clear();
             vec![msg(st.cfg.thai(), "&aอ่านค่าตั้งใหม่แล้ว", "&aSettings read again")]
         }
         Some("version") => vec![format!("VeinMiner {VERSION}")],
+        Some("status") => {
+            let Some(p) = c::sender_player(sender) else { return vec![format!("VeinMiner {VERSION}")]; };
+            let status = if st.off.contains(&c::game::key(&p)) { "off" } else { "on" };
+            vec![format!("{P}VeinMiner {status}")]
+        }
+        Some(word) if !matches!(word, "on" | "off" | "toggle") => vec![format!("{P}/vm on|off|toggle|status")],
         _ => {
             let Some(p) = c::sender_player(sender) else { return vec!["veinminer reload | version".into()] };
             let me = c::game::key(&p);
-            let on = if st.off.remove(&me) {
-                true
-            } else {
-                st.off.insert(me);
-                false
+            let on = match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => st.off.contains(&me),
             };
-            c::save_json(FILE, &st.off);
+            if on == st.off.contains(&me) {
+                let mut next = st.off.clone();
+                if on { next.remove(&me); } else { next.insert(me); }
+                if !c::save_json(FILE, &next) { return vec![c::save_error(th)]; }
+                st.off = next;
+            }
             let how = if st.cfg.sneak { if th { " (ย่อแล้วขุด)" } else { " (sneak while you break)" } } else { "" };
             vec![if on { msg(th, &format!("&aเปิดขุดทั้งสายแล้ว{how}"), &format!("&aVein mining on{how}")) } else { msg(th, "&7ปิดขุดทั้งสายแล้ว", "&7Vein mining off") }]
         }
@@ -259,7 +274,7 @@ impl Plugin for VeinMiner {
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Break veins whole".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Reload VeinMiner".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let cfg = c::load_config::<Config>("config.toml").cleaned();
-        let off: HashSet<String> = c::load_json(FILE).unwrap_or_default();
+        let off: HashSet<String> = c::load_state(FILE)?;
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, off, jobs: Vec::new() });
         let cmd = Command::new(&[NS.to_owned(), "vm".to_owned()], "VeinMiner").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:use"));

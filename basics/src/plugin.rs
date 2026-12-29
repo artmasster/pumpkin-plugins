@@ -288,10 +288,18 @@ impl State {
         }
     }
 
+    pub(crate) fn commit_balance(&mut self, k: &str, balance: f64, receipt: Option<(&str, &str, f64)>) -> bool {
+        self.players.get_mut(k).is_some_and(|d| {
+            d.change_balance(balance, receipt, |next| c::save_json(&format!("players/{k}.json"), next))
+        })
+    }
+
     /// Write files marked dirty (positions for /back change often; money and homes save at once).
     pub(crate) fn flush(&mut self) {
         for k in std::mem::take(&mut self.dirty) {
-            self.save(&k);
+            if let Some(d) = self.players.get(&k) && !c::save_json(&format!("players/{k}.json"), d) {
+                self.dirty.insert(k);
+            }
         }
     }
 
@@ -520,6 +528,16 @@ fn set_fly(p: &Player, on: bool) {
     p.set_abilities(a);
 }
 
+fn reload(st: &mut State) -> Result<(), String> {
+    let cfg: Config = c::try_config("config.toml")?;
+    let ranks = c::try_config("ranks.toml")?;
+    let kits = c::try_config("kits.toml")?;
+    let worth = c::try_config("worth.toml")?;
+    let shop = gui::load_shop(&cfg.language)?;
+    (st.cfg, st.ranks, st.kits, st.worth, st.shop) = (cfg, ranks, kits, worth, shop);
+    Ok(())
+}
+
 // ---- commands -----------------------------------------------------------------
 
 fn run(name: &str, sender: &CommandSender, server: &Server, w: &[String]) -> Vec<String> {
@@ -572,11 +590,9 @@ fn run(name: &str, sender: &CommandSender, server: &Server, w: &[String]) -> Vec
     match name {
         "basics" => match arg(0) {
             Some("reload") => {
-                st.cfg = c::load_config("config.toml");
-                st.ranks = c::load_config("ranks.toml");
-                st.kits = c::load_config("kits.toml");
-                st.worth = c::load_config("worth.toml");
-                st.shop = gui::load_shop(&st.cfg.language);
+                if let Err(e) = reload(st) {
+                    return vec![c::reload_error(l != "en", &e)];
+                }
                 let refused = load_aliases(st);
                 gui::redraw_shops(st, server);
                 for p in server.get_all_players() {
@@ -992,18 +1008,21 @@ fn run(name: &str, sender: &CommandSender, server: &Server, w: &[String]) -> Vec
             }
             st.data(&p);
             let mut a_bal = st.players.get(&from).map_or(0.0, |d| d.balance);
+            let from_before = a_bal;
             let mut b_bal = st.players.get(&to).map_or(0.0, |d| d.balance);
             if !store::transfer(&mut a_bal, &mut b_bal, amount) {
                 return say("no_money", &[("money", store::money(a_bal, &sym))]);
             }
-            if let Some(d) = st.players.get_mut(&from) {
-                d.balance = a_bal;
+            if !st.commit_balance(&from, a_bal, None) {
+                return vec![c::save_error(l != "en")];
             }
-            if let Some(d) = st.players.get_mut(&to) {
-                d.balance = b_bal;
+            if !st.commit_balance(&to, b_bal, None) {
+                if !st.commit_balance(&from, from_before, None) && let Some(d) = st.players.get_mut(&from) {
+                    d.balance = from_before;
+                    st.dirty.insert(from);
+                }
+                return vec![c::save_error(l != "en")];
             }
-            st.save(&from);
-            st.save(&to);
             c::tell(&t, &fmt(l, "got_paid", &[("money", store::money(amount, &sym)), ("name", p.get_name())]));
             say("paid", &[("money", store::money(amount, &sym)), ("name", t.get_name())])
         }
@@ -1035,15 +1054,16 @@ fn run(name: &str, sender: &CommandSender, server: &Server, w: &[String]) -> Vec
                 },
             };
             let Some(d) = st.players.get_mut(&k) else { return say("no_player", &[("arg", n.to_owned())]) };
-            d.balance = match op {
+            let next = match op {
                 "give" => store::credit(d.balance, amount),
                 "take" => (d.balance - amount).max(0.0),
                 "set" => amount.min(store::MAX_BALANCE),
                 _ => return say("usage", &[("arg", "/eco <give|take|set> <player> <amount>".into())]),
             };
-            d.balance = (d.balance * 100.0).round() / 100.0;
-            let (nm, bal) = (d.name.clone(), d.balance);
-            st.save(&k);
+            let (nm, bal) = (d.name.clone(), (next * 100.0).round() / 100.0);
+            if !st.commit_balance(&k, bal, None) {
+                return vec![c::save_error(l != "en")];
+            }
             say("eco", &[("name", nm), ("money", store::money(bal, &sym))])
         }
         "holo" => holo::run(st, sender, server, w),
@@ -1428,7 +1448,10 @@ impl Plugin for Basics {
             reply: HashMap::new(),
         };
         st.load_all();
-        st.shop = gui::load_shop(&st.cfg.language);
+        st.shop = gui::load_shop(&st.cfg.language).unwrap_or_else(|e| {
+            c::log_info(&format!("Could not read {e}. Shop disabled until reload."));
+            store::Shop::default()
+        });
         load_aliases(&mut st);
         // The panel reads this to tell "loaded" from "installed, waiting for a restart"
         c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": now_secs() }));
@@ -1484,14 +1507,22 @@ impl Plugin for Basics {
     /// Money for other plugins (scripts, shops): JSON `{"kind": "balance" | "deposit" | "withdraw" | "set",
     /// "player": <name>, "amount": <number>}` answers `{"ok": true, "balance": <new balance>}` or
     /// `{"ok": false, "error": "...", "balance": <balance>}`. A withdrawal never goes below zero.
-    fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn handle_ipc_message(&self, sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
         let v: serde_json::Value = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         let kind = v.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
         let name = v.get("player").and_then(serde_json::Value::as_str).unwrap_or("");
         let amount = v.get("amount").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
         let mut guard = try_lock().ok_or("busy")?;
         let st = guard.as_mut().ok_or("not loaded")?;
-        let k = st.key_of_name(name).ok_or("unknown player")?;
+        let k = match v.get("uuid").and_then(serde_json::Value::as_str) {
+            Some(uuid) => {
+                let id = c::game::uuid_of_key(uuid).ok_or("invalid player id")?;
+                let k = key(&id);
+                if !st.players.contains_key(&k) { return Err("unknown player".into()); }
+                k
+            }
+            None => st.key_of_name(name).ok_or("unknown player")?,
+        };
         // `%basics_…%` for the Placeholders plugin: {"kind":"placeholder","params":"balance","player":"Alice"}
         if kind == "placeholder" {
             let d = st.players.get(&k).ok_or("unknown player")?;
@@ -1514,22 +1545,33 @@ impl Plugin for Basics {
         }
         let balance = st.players.get(&k).map_or(0.0, |d| d.balance);
         let refuse = |error: &str| Ok(serde_json::json!({ "ok": false, "error": error, "balance": balance }).to_string().into_bytes());
+        let reference = v.get("receipt").and_then(serde_json::Value::as_str);
+        if let Some(id) = reference {
+            if kind != "deposit" || id.is_empty() || id.len() > 100 || !id.is_ascii() || amount <= 0.0 {
+                return refuse("bad receipt");
+            }
+            if st.players.get(&k).is_some_and(|d| d.confirmed(&sender, id, amount)) {
+                return Ok(serde_json::json!({ "ok": true, "balance": balance, "receipt": id }).to_string().into_bytes());
+            }
+        }
         let new = match kind {
             "balance" => balance,
             _ if !amount.is_finite() || amount < 0.0 => return refuse("bad amount"),
+            "deposit" if balance + amount > store::MAX_BALANCE => return refuse("balance limit"),
             "deposit" => store::credit(balance, amount),
             "withdraw" if balance < amount => return refuse("not enough money"),
             "withdraw" => store::credit(balance, -amount),
             "set" => store::credit(0.0, amount),
             _ => return Err(format!("unknown kind {kind}")),
         };
-        if new != balance {
-            if let Some(d) = st.players.get_mut(&k) {
-                d.balance = new;
-            }
-            st.save(&k);
+        if (new != balance || reference.is_some()) && !st.commit_balance(&k, new, reference.map(|id| (sender.as_str(), id, amount))) {
+            return refuse("save failed");
         }
-        Ok(serde_json::json!({ "ok": true, "balance": new }).to_string().into_bytes())
+        let mut reply = serde_json::json!({ "ok": true, "balance": new });
+        if let Some(id) = reference {
+            reply["receipt"] = id.into();
+        }
+        Ok(reply.to_string().into_bytes())
     }
 
     fn on_unload(&self, _context: Context) -> Result<(), String> {

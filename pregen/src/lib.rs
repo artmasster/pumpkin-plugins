@@ -8,6 +8,9 @@ pub mod shape;
 pub mod task;
 
 #[cfg(feature = "plugin")]
+#[path = "../../common/src/files.rs"]
+pub mod files;
+#[cfg(feature = "plugin")]
 mod plugin;
 
 #[cfg(feature = "plugin")]

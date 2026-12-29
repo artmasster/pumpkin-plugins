@@ -49,6 +49,7 @@ struct State {
     /// Arrows in flight: arrow entity id to (shooter entity id, forget after this second).
     arrows: HashMap<i32, (i32, u64)>,
     dirty: bool,
+    unavailable: Option<&'static str>,
     secs: u64,
     corner_block: u16,
     edge_block: u16,
@@ -78,10 +79,29 @@ fn load() -> Config {
     c::load_config::<Config>("config.toml").cleaned()
 }
 
+fn read_land(repair: Option<&str>) -> Result<(Book, BTreeMap<String, Ledger>), &'static str> {
+    let mut book = match c::try_json::<Book>("claims.json") {
+        Ok(Some(book)) => book,
+        Ok(None) if repair != Some("claims.json") => Book::default(),
+        _ => return Err("claims.json"),
+    };
+    if !book.restore() {
+        return Err("claims.json");
+    }
+    let ledgers = match c::try_json("players.json") {
+        Ok(Some(data)) => data,
+        Ok(None) if repair != Some("players.json") => BTreeMap::new(),
+        _ => return Err("players.json"),
+    };
+    Ok((book, ledgers))
+}
+
 fn save(st: &mut State) {
-    c::save_json("claims.json", &st.book);
-    c::save_json("players.json", &st.ledgers);
-    st.dirty = false;
+    if st.unavailable.is_none() && st.dirty {
+        let book_ok = c::save_json("claims.json", &st.book);
+        let ledger_ok = c::save_json("players.json", &st.ledgers);
+        st.dirty = !(book_ok && ledger_ok);
+    }
 }
 
 fn tr<'a>(th: bool, thai: &'a str, english: &'a str) -> &'a str {
@@ -154,6 +174,10 @@ fn may(p: &Player, x: i32, z: i32, need: u8) -> bool {
     let Some(guard) = try_lock() else { return true };
     let Some(st) = guard.as_ref() else { return true };
     let dim = p.get_world().get_dimension();
+    if st.unavailable.is_some() {
+        c::action_bar(p, tr(st.cfg.thai(), "&cที่ดินยังไม่พร้อม กรุณาแจ้งผู้ดูแล", "&cClaims are unavailable. Please tell an admin."));
+        return false;
+    }
     let Some(cl) = st.book.at(&dim, x, z) else { return true };
     let k = key(p);
     if st.ignoring.contains(&k) || cl.level_of(&k, &p.get_name().to_lowercase()) >= need {
@@ -230,6 +254,9 @@ fn is_admin(sender: &CommandSender) -> bool {
 
 fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &[String]) -> Vec<String> {
     let th = st.cfg.thai();
+    if let Some(file) = st.unavailable && !matches!(verb, "reload" | "version") {
+        return vec![format!("&c{file} · {}", tr(th, "แก้ไฟล์แล้วใช้ /claims reload", "Fix the file and use /claims reload"))];
+    }
     let arg = w.first().map_or("", String::as_str);
     let ingame = || vec![tr(th, "&cคำสั่งนี้ใช้ได้เฉพาะในเกม", "&cThis command only works in game").to_owned()];
     let no_claim = || vec![tr(th, "&cยืนในที่ดินของคุณก่อน", "&cStand on your own land first").to_owned()];
@@ -381,7 +408,7 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             };
             let Some(k) = k else { return vec![format!("&c{} {target}", tr(th, "ไม่พบผู้เล่น", "No player named"))] };
             let ledger = st.ledgers.entry(k.clone()).or_default();
-            ledger.bonus = (ledger.bonus + amount.clamp(-10_000_000, 10_000_000)).clamp(-10_000_000, 10_000_000);
+            ledger.bonus = ledger.bonus.saturating_add(amount.clamp(-10_000_000, 10_000_000)).clamp(-10_000_000, 10_000_000);
             st.dirty = true;
             vec![format!("&a{target}: {} &f{}", tr(th, "บล็อกจองเหลือ", "claim blocks left"), free(st, &k))]
         }
@@ -401,7 +428,21 @@ fn run(st: &mut State, server: &Server, sender: &CommandSender, verb: &str, w: &
             if !is_admin(sender) {
                 return Vec::new();
             }
-            st.cfg = load();
+            let cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
+            if st.unavailable.is_some() {
+                match read_land(st.unavailable) {
+                    Ok((book, ledgers)) => {
+                        st.book = book;
+                        st.ledgers = ledgers;
+                        st.unavailable = None;
+                    }
+                    Err(file) => return vec![c::reload_error(th, file)],
+                }
+            }
+            st.cfg = cfg;
             vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))]
         }
         "version" => vec![format!("&fClaims {VERSION}")],
@@ -439,6 +480,9 @@ impl CommandHandler for Cmd {
 fn on_tick(server: Server) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
+    if st.unavailable.is_some() {
+        return;
+    }
     st.secs += 1;
     let now = c::now_secs();
     let players = server.get_all_players();
@@ -503,6 +547,10 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
         let p = &e.player;
         let item = held(p);
         let (tool, stick) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
+            Some(st) if st.unavailable.is_some() => {
+                e.cancelled = true;
+                return e;
+            }
             Some(st) => (item == st.cfg.claim_tool, item == st.cfg.inspect_tool),
             None => return e,
         };
@@ -552,7 +600,7 @@ impl EventHandler<PlayerInteractEvent> for OnInteract {
 
 /// Explosions carry no world, so a claim at these columns in any dimension counts.
 fn blast_blocked(x: i32, z: i32) -> bool {
-    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6))
+    try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.unavailable.is_some() || st.cfg.protect_explosions && st.book.claims.iter().any(|cl| !cl.explosions && cl.distance(x, z) <= 6))
 }
 
 struct OnEntityExplode;
@@ -582,6 +630,10 @@ impl EventHandler<BlockFromToEvent> for OnFlow {
     fn handle(&self, server: Server, mut e: Data<BlockFromToEvent>) -> Data<BlockFromToEvent> {
         let Some(guard) = try_lock() else { return e };
         let Some(st) = guard.as_ref() else { return e };
+        if st.unavailable.is_some() {
+            e.cancelled = true;
+            return e;
+        }
         if !st.cfg.protect_fluids || st.book.claims.is_empty() {
             return e;
         }
@@ -608,7 +660,7 @@ impl EventHandler<BlockFromToEvent> for OnFlow {
 /// A piston outside every claim but right beside one could push blocks into it.
 fn piston_blocked(x: i32, z: i32) -> bool {
     try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
-        st.cfg.protect_pistons && !st.book.claims.iter().any(|cl| cl.covers(x, z)) && st.book.near_any(x, z, 13).is_some()
+        st.unavailable.is_some() || st.cfg.protect_pistons && !st.book.claims.iter().any(|cl| cl.covers(x, z)) && st.book.near_any(x, z, 13).is_some()
     })
 }
 
@@ -637,7 +689,7 @@ impl EventHandler<BlockBurnEvent> for OnBurn {
     fn handle(&self, _server: Server, mut e: Data<BlockBurnEvent>) -> Data<BlockBurnEvent> {
         let Some(guard) = try_lock() else { return e };
         let Some(st) = guard.as_ref() else { return e };
-        if st.cfg.protect_fire && !st.book.claims.is_empty() && st.book.at(&e.target_world.get_dimension(), e.block_pos.x, e.block_pos.z).is_some() {
+        if st.unavailable.is_some() || st.cfg.protect_fire && !st.book.claims.is_empty() && st.book.at(&e.target_world.get_dimension(), e.block_pos.x, e.block_pos.z).is_some() {
             e.cancelled = true;
         }
         e
@@ -650,6 +702,10 @@ impl EventHandler<BlockSpreadEvent> for OnSpread {
     fn handle(&self, _server: Server, mut e: Data<BlockSpreadEvent>) -> Data<BlockSpreadEvent> {
         let Some(guard) = try_lock() else { return e };
         let Some(st) = guard.as_ref() else { return e };
+        if st.unavailable.is_some() {
+            e.cancelled = true;
+            return e;
+        }
         if !st.cfg.protect_fire || st.book.claims.is_empty() {
             return e;
         }
@@ -679,6 +735,10 @@ struct OnHit;
 impl EventHandler<EntityDamageByEntityEvent> for OnHit {
     fn handle(&self, server: Server, mut e: Data<EntityDamageByEntityEvent>) -> Data<EntityDamageByEntityEvent> {
         let (entities, pvp, any) = match try_lock().as_ref().and_then(|g| g.as_ref()) {
+            Some(st) if st.unavailable.is_some() => {
+                e.cancelled = true;
+                return e;
+            }
             Some(st) => (st.cfg.protect_entities, st.cfg.claim_pvp, !st.book.claims.is_empty()),
             None => return e,
         };
@@ -734,7 +794,7 @@ impl EventHandler<ProjectileLaunchEvent> for OnLaunch {
 struct OnUseEntity;
 impl EventHandler<PlayerInteractEntityEvent> for OnUseEntity {
     fn handle(&self, _server: Server, mut e: Data<PlayerInteractEntityEvent>) -> Data<PlayerInteractEntityEvent> {
-        let on = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.cfg.protect_entities && !st.book.claims.is_empty());
+        let on = try_lock().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| st.unavailable.is_some() || st.cfg.protect_entities && !st.book.claims.is_empty());
         if !on {
             return e;
         }
@@ -783,9 +843,12 @@ impl Plugin for Claims {
         for (node, default) in [("claim", PermissionDefault::Allow), ("admin", PermissionDefault::Op(PermissionLevel::Three))] {
             let _ = context.register_permission(&Permission { node: format!("{NS}:{node}"), description: "Claims".into(), default, children: vec![] });
         }
-        let mut book: Book = c::load_json("claims.json").unwrap_or_default();
-        book.reindex();
-        let ledgers: BTreeMap<String, Ledger> = c::load_json("players.json").unwrap_or_default();
+        let data = read_land(None);
+        let unavailable = data.as_ref().err().copied();
+        if let Some(file) = unavailable {
+            c::log_info(&format!("Claim edits are paused. Check {file} and use /claims reload."));
+        }
+        let (book, ledgers) = data.unwrap_or_default();
         // `send_block_change` takes a block STATE id, not a block id
         let id_of = |name: &str| pumpkin_plugin_api::world::get_block_by_name(name).map_or(0, |b| b.default_state_id);
         c::log_info(&format!("{} claims", book.claims.len()));
@@ -797,6 +860,7 @@ impl Plugin for Claims {
             ignoring: HashSet::new(),
             arrows: HashMap::new(),
             dirty: false,
+            unavailable,
             secs: 0,
             corner_block: id_of("glowstone"),
             edge_block: id_of("gold_block"),
@@ -854,6 +918,9 @@ impl Plugin for Claims {
         let (Some(x), Some(z)) = (v.get("x").and_then(serde_json::Value::as_f64), v.get("z").and_then(serde_json::Value::as_f64)) else { return Err("x and z are missing".into()) };
         let guard = try_lock().ok_or("busy")?;
         let st = guard.as_ref().ok_or("not loaded")?;
+        if st.unavailable.is_some() {
+            return Ok(br#"{"ok":true,"allowed":false,"owner":null}"#.to_vec());
+        }
         let player = text("player").replace('-', "").to_ascii_lowercase();
         let answer = match st.book.at(text("world"), x.floor() as i32, z.floor() as i32) {
             None => serde_json::json!({ "ok": true, "allowed": true, "owner": null }),

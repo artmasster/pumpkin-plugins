@@ -102,23 +102,17 @@ impl Config {
     /// What is wrong with the settings, as message keys. Empty = usable.
     pub fn problems(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
-        let real = self.api_base == DEFAULT_API;
         if !self.channel_id.is_empty() && !self.channel_id.bytes().all(|b| b.is_ascii_digit()) {
             out.push("bad-channel");
         }
-        if !self.webhook_url.is_empty() {
-            let ok = ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/"]
-                .iter()
-                .any(|p| self.webhook_url.starts_with(p));
-            if real && !ok {
-                out.push("bad-webhook");
-            }
+        if !self.webhook_url.is_empty() && !self.valid_webhook() {
+            out.push("bad-webhook");
         }
         // Reading the channel takes the token and the channel id together
         if self.bot_token.is_empty() != self.channel_id.is_empty() {
             out.push("need-both");
         }
-        if !self.can_send() && !self.can_read() {
+        if self.webhook_url.is_empty() && !self.can_read() {
             out.push("nothing-set");
         }
         out
@@ -138,8 +132,25 @@ impl Config {
             && !self.command_user_ids.is_empty()
     }
 
+    fn valid_webhook(&self) -> bool {
+        if self.api_base != DEFAULT_API { return !self.webhook_url.is_empty(); }
+        ["https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/", "https://ptb.discord.com/api/webhooks/", "https://canary.discord.com/api/webhooks/"]
+            .iter().any(|base| self.webhook_url.strip_prefix(base).and_then(|path| path.split_once('/'))
+                .is_some_and(|(id, token)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !token.is_empty()))
+    }
+
     pub fn can_send(&self) -> bool {
-        !self.webhook_url.is_empty() || self.can_read()
+        if self.webhook_url.is_empty() { self.can_read() } else { self.valid_webhook() }
+    }
+
+    pub fn same_channel(&self, next: &Config) -> bool {
+        self.api_base == next.api_base && self.channel_id == next.channel_id && self.bot_token == next.bot_token
+    }
+
+    /// Do not deliver a pre-reload backlog to a different channel, webhook or bot.
+    pub fn same_destination(&self, next: &Config) -> bool {
+        self.same_channel(next) && self.webhook_url == next.webhook_url && next.can_send()
+            && self.chat_to_discord == next.chat_to_discord && self.join_leave == next.join_leave && self.deaths == next.deaths
     }
 }
 
@@ -309,14 +320,16 @@ pub struct Outgoing {
 #[derive(Default)]
 pub struct Outbox {
     queue: VecDeque<Line>,
+    in_flight: usize,
     pub dropped: u64,
 }
 
 impl Outbox {
     pub fn push(&mut self, line: Line) {
         if self.queue.len() >= MAX_QUEUE {
-            self.queue.pop_front();
             self.dropped += 1;
+            if self.in_flight >= self.queue.len() { return; }
+            self.queue.remove(self.in_flight);
         }
         self.queue.push_back(line);
     }
@@ -351,7 +364,7 @@ impl Outbox {
         let mut lines = 0;
         for l in &self.queue {
             let piece = render(l);
-            if lines > 0 && content.chars().count() + piece.chars().count() + 1 > MAX_CONTENT {
+            if lines > 0 && content.encode_utf16().count() + piece.encode_utf16().count() + 1 > MAX_CONTENT {
                 break;
             }
             if lines > 0 {
@@ -363,8 +376,15 @@ impl Outbox {
         Some(Outgoing { content: clip(&content), username: None, lines })
     }
 
+    /// Protect the head until the request completes. Overflow must only evict
+    /// unsent lines, otherwise a later acknowledgement consumes the wrong lines.
+    pub fn reserve(&mut self, count: usize) {
+        self.in_flight = count.min(self.queue.len());
+    }
+
     /// Discord accepted (or finally refused) the message made of the first `lines` lines.
     pub fn sent(&mut self, lines: usize) {
+        self.in_flight = 0;
         for _ in 0..lines.min(self.queue.len()) {
             self.queue.pop_front();
         }
@@ -372,10 +392,14 @@ impl Outbox {
 }
 
 fn clip(text: &str) -> String {
-    if text.chars().count() <= MAX_CONTENT {
+    if text.encode_utf16().count() <= MAX_CONTENT {
         return text.to_owned();
     }
-    let cut: String = text.chars().take(MAX_CONTENT - 1).collect();
+    let mut units = 0;
+    let cut: String = text.chars().take_while(|ch| {
+        units += ch.len_utf16();
+        units < MAX_CONTENT
+    }).collect();
     format!("{cut}…")
 }
 
@@ -492,6 +516,30 @@ mod tests {
         let mut o = Outbox::default();
         o.push(chat("Amy", &"y".repeat(5000)));
         assert_eq!(o.next(false, "{message}").unwrap().content.chars().count(), MAX_CONTENT);
+    }
+
+    #[test]
+    fn overflow_cannot_acknowledge_new_lines_and_text_fits_the_limit() {
+        let mut q = Outbox::default();
+        for n in 0..MAX_QUEUE { q.push(Line { name: String::new(), text: n.to_string() }); }
+        q.reserve(2);
+        q.push(Line { name: String::new(), text: "last".into() });
+        assert_eq!(q.queue[0].text, "0");
+        assert_eq!(q.queue[1].text, "1");
+        q.sent(2);
+        assert_eq!(q.queue[0].text, "3");
+        assert_eq!(q.queue.back().unwrap().text, "last");
+        assert_eq!(q.dropped, 1);
+        assert!(clip(&"𐐀".repeat(1500)).encode_utf16().count() <= MAX_CONTENT);
+    }
+
+    #[test]
+    fn backlog_follows_only_an_unchanged_destination() {
+        let c = Config { bot_token: "test".into(), channel_id: "123".into(), ..Config::default() };
+        assert!(c.same_destination(&c));
+        assert!(!c.same_destination(&Config { channel_id: "456".into(), ..c.clone() }));
+        assert!(!c.same_destination(&Config { webhook_url: "https://discord.com/api/webhooks/1/x".into(), ..c.clone() }));
+        assert!(!Config { webhook_url: "https://invalid.example/x".into(), ..c }.can_send());
     }
 
     #[test]

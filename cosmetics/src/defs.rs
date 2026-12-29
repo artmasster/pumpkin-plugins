@@ -79,6 +79,26 @@ pub enum Slot {
     Float,
 }
 
+pub type Chosen = std::collections::BTreeMap<Slot, String>;
+pub type Wardrobes = std::collections::BTreeMap<String, Chosen>;
+
+/// Changing several slots (including remove all) is one saved choice.
+pub fn change(wardrobes: &mut Wardrobes, key: &str, slots: &[Slot], id: Option<&str>, save: impl FnOnce(&Wardrobes) -> bool) -> bool {
+    let old = wardrobes.get(key).cloned().unwrap_or_default();
+    let mut next = old.clone();
+    for slot in slots {
+        if let Some(id) = id { next.insert(*slot, id.to_owned()); }
+        else { next.remove(slot); }
+    }
+    if next == old { return true; }
+    if next.is_empty() { wardrobes.remove(key); }
+    else { wardrobes.insert(key.to_owned(), next); }
+    if save(wardrobes) { return true; }
+    if old.is_empty() { wardrobes.remove(key); }
+    else { wardrobes.insert(key.to_owned(), old); }
+    false
+}
+
 impl Slot {
     pub const ALL: [Slot; 3] = [Slot::Hat, Slot::Back, Slot::Float];
 
@@ -178,6 +198,10 @@ pub fn parse_cosmetics(file: &str, text: &str, by_default: bool, out: &mut Vec<N
             return Vec::new();
         }
     };
+    from_table(file, table, by_default, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, by_default: bool, out: &mut Vec<Note>) -> Vec<Cosmetic> {
     let mut list = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");
@@ -426,6 +450,18 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].look, Look::Item("customitems:one".into()));
         assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn remove_all_is_one_commit_and_a_failure_keeps_every_slot() {
+        let mut data = Wardrobes::new();
+        assert!(change(&mut data, "a", &[Slot::Hat], Some("hat"), |_| true));
+        assert!(change(&mut data, "a", &[Slot::Back], Some("cape"), |_| true));
+        let before = data.clone();
+        assert!(!change(&mut data, "a", &Slot::ALL, None, |next| { assert!(next.is_empty()); false }));
+        assert_eq!(data, before);
+        assert!(change(&mut data, "a", &Slot::ALL, None, |_| true));
+        assert!(data.is_empty());
     }
 
     #[test]

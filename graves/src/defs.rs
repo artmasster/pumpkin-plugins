@@ -67,17 +67,17 @@ pub struct Grave {
 
 impl Grave {
     pub fn expired(&self, cfg: &Config, now: u64) -> bool {
-        cfg.expire_minutes > 0 && now >= self.made + u64::from(cfg.expire_minutes) * 60
+        cfg.expire_minutes > 0 && now >= self.made.saturating_add(u64::from(cfg.expire_minutes) * 60)
     }
 
     /// May this player open it?
     pub fn may_open(&self, cfg: &Config, player: &str, admin: bool, now: u64) -> bool {
-        admin || self.owner == player || (cfg.public_minutes > 0 && now >= self.made + u64::from(cfg.public_minutes) * 60)
+        admin || self.owner == player || (cfg.public_minutes > 0 && now >= self.made.saturating_add(u64::from(cfg.public_minutes) * 60))
     }
 
     /// Seconds until it is gone; none when it never goes.
     pub fn left(&self, cfg: &Config, now: u64) -> Option<u64> {
-        (cfg.expire_minutes > 0).then(|| (self.made + u64::from(cfg.expire_minutes) * 60).saturating_sub(now))
+        (cfg.expire_minutes > 0).then(|| (self.made.saturating_add(u64::from(cfg.expire_minutes) * 60)).saturating_sub(now))
     }
 }
 
@@ -86,6 +86,19 @@ impl Grave {
 pub struct Yard {
     pub next_id: u64,
     pub graves: Vec<Grave>,
+}
+
+impl Yard {
+    pub fn restore(&mut self) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        for g in &self.graves {
+            if !ids.insert(g.id) || g.items.iter().any(|i| !matches!(i.slot, 0..=35 | HEAD | CHEST | LEGS | FEET | OFF_HAND) || i.count == 0) {
+                return false;
+            }
+            self.next_id = self.next_id.max(g.id);
+        }
+        self.next_id < u64::MAX
+    }
 }
 
 /// Where a grave goes for a death at `y`: never below the bottom of the world.
@@ -154,6 +167,14 @@ mod tests {
         assert!(!g.may_open(&cfg, "b", false, 1000 + 29 * 60));
         assert!(g.may_open(&cfg, "b", false, 1000 + 30 * 60));
         assert!(g.may_open(&cfg, "b", true, 1000));
+        let mut yard = Yard { next_id: 0, graves: vec![g.clone()] };
+        assert!(yard.restore());
+        assert_eq!(yard.next_id, g.id);
+        yard.graves.push(g.clone());
+        assert!(!yard.restore());
+        yard.graves.pop();
+        yard.graves[0].items.push(kept(99));
+        assert!(!yard.restore());
         assert!(!g.expired(&cfg, 1000 + 119 * 60));
         assert!(g.expired(&cfg, 1000 + 120 * 60));
         assert_eq!(g.left(&cfg, 1000), Some(7200));

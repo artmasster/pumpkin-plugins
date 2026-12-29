@@ -44,6 +44,10 @@ pub struct PlayerData {
     pub homes: BTreeMap<String, Loc>,
     pub back: Option<Loc>,
     pub balance: f64,
+    /// Last confirmed payout per sending plugin. A retry with the same
+    /// reference is an acknowledgement, never another credit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub payment_receipts: BTreeMap<String, (String, f64)>,
     pub joined: bool,
     pub nick: Option<String>,
     pub god: bool,
@@ -91,6 +95,31 @@ pub struct Mail {
 }
 
 impl PlayerData {
+    pub fn confirmed(&self, sender: &str, reference: &str, amount: f64) -> bool {
+        self.payment_receipts.get(sender).is_some_and(|(id, n)| id == reference && *n == amount)
+    }
+
+    pub fn change_balance(&mut self, balance: f64, receipt: Option<(&str, &str, f64)>, persist: impl FnOnce(&Self) -> bool) -> bool {
+        if !balance.is_finite() || !(0.0..=MAX_BALANCE).contains(&balance) {
+            return false;
+        }
+        let previous = self.balance;
+        self.balance = balance;
+        let old = receipt.and_then(|(sender, id, n)| self.payment_receipts.insert(sender.to_owned(), (id.to_owned(), n)));
+        if persist(self) {
+            return true;
+        }
+        self.balance = previous;
+        if let Some((sender, _, _)) = receipt {
+            if let Some(record) = old {
+                self.payment_receipts.insert(sender.to_owned(), record);
+            } else {
+                self.payment_receipts.remove(sender);
+            }
+        }
+        false
+    }
+
     pub fn muted(&self, now: u64) -> bool {
         self.muted_until > now
     }
@@ -1064,6 +1093,22 @@ mod tests {
         assert!(!b.allow(4.9, 3, 5.0));
         assert!(b.allow(5.05, 3, 5.0));
         assert!(Burst::default().allow(0.0, 0, 5.0));
+    }
+
+    #[test]
+    fn a_payment_and_its_receipt_are_persisted_together() {
+        let mut player = PlayerData { balance: 4.0, ..Default::default() };
+        assert!(!player.change_balance(3.0, None, |_| false));
+        assert_eq!(player.balance, 4.0);
+        assert!(player.change_balance(5.0, Some(("jobs", "1", 1.0)), |_| true));
+        assert!(!player.change_balance(6.0, Some(("jobs", "2", 1.0)), |_| false));
+        assert_eq!(player.balance, 5.0);
+        assert!(player.confirmed("jobs", "1", 1.0));
+        assert!(!player.confirmed("market", "1", 1.0));
+        assert!(!player.confirmed("jobs", "1", 2.0));
+        assert!(!player.change_balance(f64::NAN, None, |_| true));
+        let old: PlayerData = serde_json::from_str(r#"{"balance":3.5}"#).unwrap();
+        assert!(old.payment_receipts.is_empty());
     }
 
     #[test]

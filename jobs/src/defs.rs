@@ -142,6 +142,10 @@ pub fn parse_jobs(file: &str, text: &str, out: &mut Vec<Note>) -> Vec<Job> {
             return Vec::new();
         }
     };
+    from_table(file, table, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, out: &mut Vec<Note>) -> Vec<Job> {
     let mut list = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");
@@ -226,6 +230,38 @@ pub struct Worker {
     pub jobs: BTreeMap<String, Progress>,
     /// Money earned in all.
     pub earned: f64,
+    /// Earnings since the last batch. Sub-cent amounts carry forward.
+    pub unpaid: f64,
+    pub payment_no: u64,
+    /// In progress, persisted before calling the economy plugin.
+    pub pending: Option<f64>,
+}
+
+impl Worker {
+    pub fn prepare(&mut self) -> Option<f64> {
+        if let Some(amount) = self.pending {
+            return (amount.is_finite() && amount > 0.0).then_some(amount);
+        }
+        // Keep the fractional remainder rather than losing tiny drops.
+        let amount = ((self.unpaid * 100.0 + 1e-8).floor() / 100.0).min(1e13);
+        if !self.unpaid.is_finite() || amount <= 0.0 {
+            return None;
+        }
+        self.payment_no = self.payment_no.checked_add(1)?;
+        self.unpaid = (self.unpaid - amount).max(0.0);
+        self.pending = Some(amount);
+        Some(amount)
+    }
+
+    pub fn confirm(&mut self) {
+        if let Some(amount) = self.pending.take() {
+            self.earned += amount;
+        }
+    }
+
+    pub fn due(&self) -> f64 {
+        self.unpaid + self.pending.unwrap_or(0.0)
+    }
 }
 
 /// Add experience; returns how many levels were gained.
@@ -337,6 +373,25 @@ mod tests {
         assert_eq!(list[0].pays.len(), 1);
         assert_eq!(list[0].pays[0], Pay { kind: "fish".into(), pattern: "*".into(), money: 2.0, xp: 0.0 });
         assert_eq!(notes.len(), 3, "{notes:?}");
+    }
+
+    #[test]
+    fn pending_pay_is_stable_across_restarts_and_new_work() {
+        let mut w: Worker = serde_json::from_str(r#"{"name":"A","earned":12}"#).unwrap();
+        assert_eq!(w.prepare(), None);
+        w.unpaid = 1.003;
+        assert_eq!(w.prepare(), Some(1.0));
+        w.unpaid += 0.007;
+        let mut after: Worker = serde_json::from_slice(&serde_json::to_vec(&w).unwrap()).unwrap();
+        assert_eq!(after.prepare(), Some(1.0));
+        assert_eq!(after.payment_no, 1);
+        after.confirm();
+        after.confirm();
+        assert_eq!(after.earned, 13.0);
+        assert_eq!(after.prepare(), Some(0.01));
+        assert_eq!(after.payment_no, 2);
+        after.confirm();
+        assert!(after.due() < 1e-8);
     }
 
     #[test]

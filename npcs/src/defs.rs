@@ -179,10 +179,23 @@ pub fn fill(text: &str, player: &str) -> String {
     text.replace("{player}", player)
 }
 
+pub fn valid_permission(node: &str) -> bool {
+    !node.is_empty() && node.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
 /// What is wrong with an NPC read from the file, in both languages. Bad actions and points
 /// are dropped from it.
 pub fn clean(npc: &mut Npc) -> Vec<(String, String)> {
     let mut notes = Vec::new();
+    if npc.permission.as_deref().is_some_and(|node| !valid_permission(node)) {
+        notes.push((format!("{} ชื่อสิทธิ์ไม่ถูกต้อง", npc.id), format!("{} invalid permission", npc.id)));
+    }
+    if npc.actions.len() > MAX_ACTIONS || npc.path.len() > MAX_PATH || npc.dialog.as_ref().is_some_and(|dialog| {
+        dialog.lines.len() > MAX_LINES || dialog.buttons.len() > MAX_BUTTONS ||
+            dialog.buttons.iter().any(|b| b.actions.is_empty() || b.actions.len() > MAX_ACTIONS || b.label.trim().is_empty())
+    }) {
+        notes.push((format!("{} ข้อมูลเกินขนาดหรือปุ่มไม่ครบ", npc.id), format!("{} too many entries or incomplete button", npc.id)));
+    }
     let mut keep = Vec::new();
     for line in npc.actions.iter().take(MAX_ACTIONS) {
         match parse_action(line) {
@@ -196,7 +209,10 @@ pub fn clean(npc: &mut Npc) -> Vec<(String, String)> {
         dialog.buttons.truncate(MAX_BUTTONS);
         for button in &mut dialog.buttons {
             button.actions.retain(|a| match parse_action(a) {
-                Ok(Action::Dialog) => false,
+                Ok(Action::Dialog) => {
+                    notes.push((format!("{} ปุ่มเปิด dialog ซ้ำไม่ได้", npc.id), format!("{} recursive dialog button", npc.id)));
+                    false
+                }
                 Ok(_) => true,
                 Err((th, en)) => {
                     notes.push((format!("{}: {th}", npc.id), format!("{}: {en}", npc.id)));
@@ -215,9 +231,6 @@ pub fn clean(npc: &mut Npc) -> Vec<(String, String)> {
     npc.speed = if npc.speed.is_finite() { npc.speed.clamp(0.2, 10.0) } else { 1.5 };
     npc.wait = if npc.wait.is_finite() { npc.wait.clamp(0.0, 600.0) } else { 2.0 };
     npc.name = npc.name.chars().take(120).collect();
-    npc
-        .permission
-        .take_if(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b)));
     notes
 }
 
@@ -275,6 +288,9 @@ pub fn parse_button(text: &str) -> Result<Button, (String, String)> {
             _ => list.push(a.to_owned()),
         }
     }
+    if list.is_empty() || list.len() > MAX_ACTIONS {
+        return Err((format!("ปุ่มต้องมี 1 ถึง {MAX_ACTIONS} การกระทำ"), format!("a button needs 1 to {MAX_ACTIONS} actions")));
+    }
     Ok(Button { label: label.chars().take(60).collect(), actions: list })
 }
 
@@ -318,8 +334,22 @@ mod tests {
         assert_eq!(b.label, "&aShop");
         assert_eq!(b.actions, vec!["command shop".to_owned(), "message &7Welcome".to_owned()]);
         assert!(parse_button("no bar").is_err());
+        assert!(parse_button("x |  ").is_err());
+        let long = vec!["message ok"; MAX_ACTIONS + 1].join(" && ");
+        assert!(parse_button(&format!("x | {long}")).is_err());
         assert!(parse_button("x | dialog").is_err());
         assert!(parse_button(" | message hi").is_err());
+    }
+
+    #[test]
+    fn invalid_permissions_never_become_public_actions() {
+        let mut npc = Npc { permission: Some("bad node".into()), ..Npc::default() };
+        assert!(!clean(&mut npc).is_empty());
+        assert_eq!(npc.permission.as_deref(), Some("bad node"));
+        assert!(valid_permission("guild:shop.vip-1"));
+        npc.permission = None;
+        npc.actions = vec!["message ok".into(); MAX_ACTIONS + 1];
+        assert!(!clean(&mut npc).is_empty());
     }
 
     #[test]

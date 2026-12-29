@@ -128,6 +128,46 @@ pub struct Recipe {
 
 pub const MAX_INGREDIENTS: usize = 9;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum CraftError {
+    Missing,
+    Full,
+}
+
+/// Compute the counts left in each slot after paying the ingredients.
+/// A protected stack has a count but no usable part.
+pub fn craft_plan(recipe: &Recipe, slots: &[(Option<Part>, u8)], result: &str, max: u8, requested: u32) -> Result<(u32, Vec<u8>), CraftError> {
+    let output = Part::Ours(result.into());
+    for times in (1..=requested.min(64)).rev() {
+        let mut remaining: Vec<u8> = slots.iter().map(|(_, n)| *n).collect();
+        let mut enough = true;
+        for ingredient in &recipe.ingredients {
+            let mut need = ingredient.count.saturating_mul(times);
+            for ((part, _), n) in slots.iter().zip(&mut remaining) {
+                if part.as_ref() == Some(&ingredient.part) {
+                    let take = need.min(u32::from(*n));
+                    *n -= take as u8;
+                    need -= take;
+                    if need == 0 { break; }
+                }
+            }
+            if need != 0 {
+                enough = false;
+                break;
+            }
+        }
+        if !enough { continue; }
+        let room: u32 = slots.iter().zip(&remaining)
+            .filter(|((part, _), n)| **n == 0 || part.as_ref() == Some(&output))
+            .map(|(_, n)| u32::from(max.saturating_sub(*n))).sum();
+        if room >= u32::from(recipe.count) * times {
+            return Ok((times, remaining));
+        }
+        if times == 1 { return Err(CraftError::Full); }
+    }
+    Err(CraftError::Missing)
+}
+
 /// How an item looks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -283,6 +323,10 @@ pub fn parse_items(file: &str, text: &str, out: &mut Vec<Problem>) -> Vec<Item> 
             return Vec::new();
         }
     };
+    items_from_table(file, table, out)
+}
+
+pub fn items_from_table(file: &str, table: toml::Table, out: &mut Vec<Problem>) -> Vec<Item> {
     let mut items = Vec::new();
     for (id, value) in &table {
         let place = format!("{file} [{id}]");
@@ -397,9 +441,13 @@ pub fn parse_glyphs(text: &str, out: &mut Vec<Problem>) -> Vec<Glyph> {
             return Vec::new();
         }
     };
+    glyphs_from_table(table, out)
+}
+
+pub fn glyphs_from_table(table: toml::Table, out: &mut Vec<Problem>) -> Vec<Glyph> {
     let mut glyphs = Vec::new();
     for (name, value) in &table {
-        let place = format!("{file} [{name}]");
+        let place = format!("glyphs.toml [{name}]");
         let Some(t) = value.as_table() else { continue };
         if !valid_id(name) {
             out.push(Problem::new(&place, "ชื่อใช้ได้แค่ a-z 0-9 และ _ ยาวไม่เกิน 48", "the name may only use a-z, 0-9 and _, at most 48 long"));
@@ -574,6 +622,19 @@ mod tests {
             assert!(text.iter().any(|t| t.contains(needle)), "{needle}: {text:?}");
         }
         assert!(problems.iter().all(|p| !p.th.is_empty() && p.th != p.en));
+    }
+
+    #[test]
+    fn crafting_can_use_the_slots_it_frees() {
+        let ore = Part::Game("minecraft:iron_ingot".into());
+        let recipe = Recipe { ingredients: vec![Ingredient { part: ore.clone(), count: 2 }], count: 1 };
+        let held = [(Some(ore.clone()), 4), (None, 1)];
+        assert_eq!(craft_plan(&recipe, &held, "key", 64, 64), Ok((2, vec![0, 1])));
+        assert_eq!(craft_plan(&recipe, &held, "key", 64, 1), Err(CraftError::Full));
+        assert_eq!(craft_plan(&recipe, &held, "key", 1, 2), Err(CraftError::Full));
+        assert_eq!(craft_plan(&recipe, &[(None, 4)], "key", 64, 1), Err(CraftError::Missing));
+        let merge = [(Some(ore), 5), (Some(Part::Ours("key".into())), 63)];
+        assert_eq!(craft_plan(&recipe, &merge, "key", 64, 64), Ok((1, vec![3, 63])));
     }
 
     #[test]

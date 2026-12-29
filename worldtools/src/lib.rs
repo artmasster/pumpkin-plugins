@@ -3,6 +3,7 @@
 //! and `schem` (schematic files) are plain Rust, unit-tested without a server; `plugin` is the
 //! WASM glue.
 pub mod geo;
+pub mod history;
 pub mod schem;
 pub mod spec;
 pub mod xform;

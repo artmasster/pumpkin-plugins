@@ -146,7 +146,7 @@ fn perms_value(p: &Player, what: &str) -> Option<String> {
 
 /// Minecraft's day starts at 06:00 with tick 0.
 fn game_clock(ticks: u64) -> String {
-    let t = (ticks + 6000) % 24_000;
+    let t = (ticks % 24_000 + 6000) % 24_000;
     format!("{:02}:{:02}", t / 1000, t % 1000 * 60 / 1000)
 }
 
@@ -180,6 +180,8 @@ struct Job<'a> {
     uptime: u64,
     absent: Vec<String>,
     newly_absent: Vec<String>,
+    // Values are reusable within a single request for one player.
+    external: HashMap<(String, String), Option<String>>,
     filled: u64,
 }
 
@@ -200,19 +202,27 @@ impl Job<'_> {
             "custom" => {
                 let text = self.cfg.custom.get(&params.to_ascii_lowercase())?.clone();
                 // A custom text may use placeholders, but not other custom texts (no loops)
-                Some(if depth == 0 { expand(&text, &mut |i, p| if i == "custom" { None } else { self.value(i, p, 1) }) } else { text })
+                Some(if depth == 0 { expand(&parse::brackets(&text), &mut |i, p| if i == "custom" { None } else { self.value(i, p, 1) }) } else { text })
             }
             NS => (params == "version").then(|| VERSION.to_owned()),
             other => {
                 if self.absent.iter().chain(&self.newly_absent).any(|a| a == other) {
                     return None;
                 }
-                match ask_plugin(other, params, self.player) {
-                    Ok(v) => v,
-                    Err(()) => {
-                        self.newly_absent.push(other.to_owned());
-                        None
-                    }
+                let key = (other.to_owned(), params.to_owned());
+                if let Some(answer) = self.external.get(&key) {
+                    answer.clone()
+                } else {
+                    if self.external.len() >= 256 { return None; }
+                    let answer = match ask_plugin(other, params, self.player) {
+                        Ok(v) => v,
+                        Err(()) => {
+                            self.newly_absent.push(other.to_owned());
+                            None
+                        }
+                    };
+                    self.external.insert(key, answer.clone());
+                    answer
                 }
             }
         };
@@ -270,12 +280,13 @@ fn fill(server: &Server, player: Option<&Player>, texts: &[String]) -> Option<Ve
         st.absent.retain(|_, until| *until > now);
         (st.cfg.clone(), st.started.elapsed().as_secs(), st.absent.keys().cloned().collect())
     };
-    let mut job = Job { cfg, server, player, now, uptime, absent, newly_absent: Vec::new(), filled: 0 };
+    let mut job = Job { cfg, server, player, now, uptime, absent, newly_absent: Vec::new(), external: HashMap::new(), filled: 0 };
     let out: Vec<String> = texts.iter().map(|t| expand(&parse::brackets(t), &mut |id, params| job.value(id, params, 0))).collect();
     if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
         st.parsed += texts.len() as u64;
         st.filled += job.filled;
         for id in job.newly_absent {
+            if st.absent.len() >= 512 { break; }
             st.absent.insert(id, now + ABSENT_SECS);
         }
     }
@@ -350,7 +361,8 @@ impl CommandHandler for Cmd {
             Some("reload") => {
                 let Some(mut guard) = try_lock() else { return Ok(0) };
                 let Some(st) = guard.as_mut() else { return Ok(0) };
-                st.cfg = Arc::new(load());
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                st.cfg = Arc::new(cfg.cleaned());
                 st.absent.clear();
                 let th = st.cfg.language != "en";
                 vec![msg(th, &format!("&aโหลดไฟล์ตั้งค่าใหม่แล้ว (custom {} รายการ)", st.cfg.custom.len()), &format!("&aConfiguration reloaded ({} custom texts)", st.cfg.custom.len()))]

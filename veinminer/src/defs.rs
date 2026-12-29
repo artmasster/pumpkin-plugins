@@ -70,7 +70,22 @@ impl Family {
     pub fn tool_fits(&self, tool: &str) -> bool {
         let tool = tool.strip_prefix("minecraft:").unwrap_or(tool);
         match self {
-            Family::Ore(_) => tool.ends_with("_pickaxe"),
+            Family::Ore(ore) => {
+                let Some(material) = tool.strip_suffix("_pickaxe") else { return false };
+                let tier = match material {
+                    "diamond" | "netherite" => 3,
+                    "iron" => 2,
+                    "stone" | "copper" => 1,
+                    _ => 0,
+                };
+                let need = match ore.as_str() {
+                    "ancient_debris" => 3,
+                    "gold_ore" | "redstone_ore" | "diamond_ore" | "emerald_ore" => 2,
+                    "iron_ore" | "copper_ore" | "lapis_ore" => 1,
+                    _ => 0,
+                };
+                tier >= need
+            }
             Family::Log(_) => tool.ends_with("_axe"),
             Family::Other(_) => tool.ends_with("_pickaxe") || tool.ends_with("_axe") || tool.ends_with("_shovel") || tool.ends_with("_hoe"),
         }
@@ -103,7 +118,8 @@ pub fn vein(start: (i32, i32, i32), max: usize, same: &mut dyn FnMut((i32, i32, 
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let next = (at.0 + dx, at.1 + dy, at.2 + dz);
+                    let (Some(x), Some(y), Some(z)) = (at.0.checked_add(dx), at.1.checked_add(dy), at.2.checked_add(dz)) else { continue };
+                    let next = (x, y, z);
                     if out.len() >= max || !seen.insert(next) {
                         continue;
                     }
@@ -140,6 +156,26 @@ mod tests {
         assert!(Family::Log(String::new()).tool_fits("minecraft:diamond_axe"));
         assert_eq!(max_damage("minecraft:diamond_pickaxe"), Some(1561));
         assert_eq!(max_damage("minecraft:stick"), None);
+    }
+
+    #[test]
+    fn ore_drops_require_an_appropriate_pickaxe() {
+        let cfg = Config::default();
+        let fits = |block: &str, tool| cfg.family(block).unwrap().tool_fits(tool);
+        assert!(fits("coal_ore", "wooden_pickaxe"));
+        assert!(!fits("iron_ore", "golden_pickaxe"));
+        assert!(fits("iron_ore", "copper_pickaxe"));
+        assert!(!fits("deepslate_diamond_ore", "stone_pickaxe"));
+        assert!(fits("redstone_ore", "minecraft:iron_pickaxe"));
+        assert!(!fits("ancient_debris", "iron_pickaxe"));
+        assert!(fits("ancient_debris", "netherite_pickaxe"));
+    }
+
+    #[test]
+    fn a_vein_cannot_cross_a_protected_layer() {
+        let blocks = vein((0, 0, 0), 64, &mut |(x, y, z)| x == 0 && z == 0 && (1..=4).contains(&y) && y != 2);
+        assert_eq!(blocks, vec![(0, 1, 0)]);
+        assert!(vein((i32::MAX, 0, 0), 10, &mut |(x, _, _)| x < 0).is_empty());
     }
 
     #[test]

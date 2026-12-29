@@ -45,6 +45,9 @@ pub fn t(thai: bool, key: &'static str) -> &'static str {
         // Kick screens: plain text
         "kick-timeout" => ("เข้าสู่ระบบไม่ทันเวลา เข้ามาใหม่แล้วลองอีกครั้ง", "Login timed out. Join again"),
         "kick-tries" => ("ใส่รหัสผ่านผิดหลายครั้งเกินไป", "Too many wrong passwords"),
+        "accounts-offline" => ("ระบบบัญชียังไม่พร้อม กรุณาลองใหม่ภายหลัง", "Accounts are temporarily unavailable. Please try again later."),
+        "repair" => ("&cตรวจสอบ accounts.json แล้วใช้ /auth reload เพื่อเปิดรับผู้เล่นอีกครั้ง", "&cCheck accounts.json and use /auth reload to reopen logins."),
+        "write-failed" => ("&cบันทึกไม่สำเร็จ ข้อมูลบัญชียังเหมือนเดิม", "&cSave failed. Account details are unchanged."),
         "kick-locked" => ("ใส่รหัสผ่านของชื่อนี้ผิดหลายครั้งเกินไป ลองใหม่ในอีก {mins} นาที", "Too many wrong passwords for this name. Try again in {mins} minutes"),
         "kick-name" => ("ชื่อผู้เล่นต้องยาว 3-16 ตัว ใช้ได้เฉพาะ A-Z a-z 0-9 และ _", "Names must be 3-16 characters of A-Z a-z 0-9 and _"),
         "kick-case" => ("ชื่อนี้สมัครไว้เป็น {name} ให้เข้าด้วยชื่อที่สะกดแบบนั้น", "This name is registered as {name}. Join with exactly that spelling"),
@@ -105,7 +108,7 @@ mod tests {
             "usage-login", "usage-register", "usage-register-1", "usage-change", "usage-unregister", "mismatch", "pw-short",
             "pw-long", "pw-chars", "pw-name", "pw-weak", "ip-limit", "slow", "busy", "failed", "changed", "logged-out",
             "unregistered", "ingame-only", "retry", "inactive", "kick-timeout", "kick-tries", "kick-locked", "kick-name",
-            "kick-case", "kick-online", "kick-removed", "a-help", "a-reloaded", "a-none", "a-exists", "a-info", "a-set",
+            "accounts-offline", "repair", "write-failed", "kick-case", "kick-online", "kick-removed", "a-help", "a-reloaded", "a-none", "a-exists", "a-info", "a-set",
             "a-created", "a-removed", "a-forced", "a-not-waiting", "a-unlocked", "a-purged", "a-purge-usage", "a-status",
 "a-bad-name", "a-import-usage", "a-import-missing", "a-imported", "s-waiting", "s-in", "s-off", "never", "ago",
         ] {

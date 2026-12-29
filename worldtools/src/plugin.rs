@@ -18,6 +18,7 @@ use pumpkin_plugin_api::{Context, ItemStack, Plugin, PluginMetadata, Server, reg
 use serde::{Deserialize, Serialize};
 
 use crate::geo::{self, Dir, P, Region};
+use crate::history::{Action, History, Refused};
 use crate::schem::{self, Schematic};
 use crate::spec::{self, BlockSpec, Facts, Mask, Palette, Pattern, Props, StateError};
 use crate::xform::{Axis, Xf};
@@ -94,12 +95,6 @@ impl Default for Config {
     }
 }
 
-/// Blocks with the state they had (undo) or should get (redo, paste).
-struct Edit {
-    dim: String,
-    blocks: Vec<(P, u16)>,
-}
-
 /// Copied blocks, relative to where the player stood (`origin`, kept for //paste -o).
 struct Clip {
     blocks: Vec<(P, u16)>,
@@ -120,8 +115,7 @@ struct Session {
     a: Option<P>,
     b: Option<P>,
     clip: Option<Clip>,
-    undo: Vec<Edit>,
-    redo: Vec<Edit>,
+    history: History,
     last_click: Option<(P, bool, Instant)>,
     /// What every edit of this player is limited to (//gmask), with the text it came from.
     gmask: Option<(String, Mask)>,
@@ -144,7 +138,7 @@ enum Then {
     /// Copies towards a direction, `stride` apart.
     Stack { n: i32, stride: P, skip_air: bool },
     /// The blocks go `delta` further; what they leave behind is filled.
-    Move { from: Region, delta: P, fill: Palette, skip_air: bool },
+    Move { from: Region, delta: P, fill: Palette, skip_air: bool, shift: bool },
     /// The inside of whatever is solid in the region is filled.
     Hollow { region: Region, thickness: usize, fill: Palette },
 }
@@ -164,6 +158,8 @@ enum Work {
     Replace(Mask, Palette),
     /// Set each position to the state stored next to it.
     States(Vec<u16>),
+    /// Verify the source and destination before clearing any blocks.
+    CheckMove(Vec<u16>),
     /// Count positions whose block is in the mask.
     Count(Mask),
     /// Count every kind of block; `true` = every state on its own (//distr -d).
@@ -178,16 +174,6 @@ enum Work {
     Naturalize(Mask, [u16; 3], i32, i32),
     /// Spread from the start positions within the radius (squared) of the origin; `todo` grows.
     Flood(Flood, P, i64),
-}
-
-#[derive(PartialEq)]
-enum Keep {
-    /// A new edit: goes to undo and clears redo.
-    Undo,
-    /// Redoing: goes to undo, redo stays.
-    UndoKeepRedo,
-    /// Undoing: goes to redo.
-    Redo,
 }
 
 /// Everything about a running job except what it does.
@@ -208,8 +194,11 @@ struct Run {
     /// A flood that stopped at `max-blocks`.
     cut_short: bool,
     before: Vec<(P, u16)>,
+    pending: Vec<(P, u16)>,
+    shift: Option<(Region, P)>,
+    blocked: bool,
     clip: Vec<(P, u16)>,
-    keep: Keep,
+    keep: Action,
     /// A brush stroke: the result goes to the action bar, not the chat.
     quiet: bool,
     started: Instant,
@@ -438,7 +427,7 @@ fn too_large(th: bool, n: i64, max: u32) -> String {
 }
 
 /// Queue work for the tick loop.
-fn start(st: &mut State, p: &Player, label: &str, mut todo: Vec<P>, mut work: Work, keep: Keep) -> String {
+fn start(st: &mut State, p: &Player, label: &str, mut todo: Vec<P>, mut work: Work, keep: Action) -> String {
     let th = st.cfg.language != "en";
     let owner = key(p);
     let quiet = label == "brush";
@@ -463,7 +452,7 @@ fn start(st: &mut State, p: &Player, label: &str, mut todo: Vec<P>, mut work: Wo
     }
     // The global mask limits new edits; undo and redo put back exactly what was there
     let reads_only = matches!(work, Work::Count(_) | Work::Distr(_) | Work::Copy(_, false));
-    let gmask = if keep == Keep::Undo && !reads_only { st.sessions.get(&owner).and_then(|s| s.gmask.as_ref()).map(|(_, m)| m.clone()) } else { None };
+    let gmask = if keep == Action::New && !reads_only { st.sessions.get(&owner).and_then(|s| s.gmask.as_ref()).map(|(_, m)| m.clone()) } else { None };
     let n = todo.len();
     let world = p.get_world();
     let seen = if matches!(work, Work::Flood(..)) { todo.iter().copied().collect() } else { HashSet::new() };
@@ -482,6 +471,9 @@ fn start(st: &mut State, p: &Player, label: &str, mut todo: Vec<P>, mut work: Wo
             found: 0,
             cut_short: false,
             before: Vec::new(),
+            pending: Vec::new(),
+            shift: None,
+            blocked: false,
             clip: Vec::new(),
             keep,
             quiet,
@@ -563,6 +555,9 @@ fn step(job: &mut Job, world: &World, cache: &mut Cache, seed: u64, f: BlockFlag
     let Job { work, r } = job;
     let at = r.todo[r.at];
     if !r.loaded(world, at) {
+        if r.keep != Action::New && let Work::States(states) = work {
+            r.pending.push((at, states[r.at]));
+        }
         r.skipped += 1;
         return;
     }
@@ -580,6 +575,14 @@ fn step(job: &mut Job, world: &World, cache: &mut Cache, seed: u64, f: BlockFlag
         Work::States(states) => {
             let old = world.get_block_state_id(pos(at));
             r.put(world, cache, at, old, states[r.at], f);
+        }
+        Work::CheckMove(states) => {
+            if let Some(mask) = &r.gmask {
+                let old = world.get_block_state_id(pos(at));
+                if old != states[r.at] && !hit(&mut r.gmasked, cache, mask, old) {
+                    r.blocked = true;
+                }
+            }
         }
         Work::Count(mask) => {
             let old = world.get_block_state_id(pos(at));
@@ -681,7 +684,18 @@ fn step(job: &mut Job, world: &World, cache: &mut Cache, seed: u64, f: BlockFlag
 
 /// The blocks have been read: turn the job into the writes that follow. `false` = nothing to write.
 fn after_read(job: &mut Job, cache: &mut Cache, seed: u64) -> bool {
+    if let Work::CheckMove(states) = &mut job.work {
+        if job.r.skipped > 0 || job.r.blocked { return false; }
+        job.work = Work::States(std::mem::take(states));
+        (job.r.at, job.r.chunk) = (0, None);
+        return true;
+    }
     let Work::Read(then) = std::mem::replace(&mut job.work, Work::States(Vec::new())) else { return false };
+    let moving = matches!(then, Then::Move { .. });
+    if moving && job.r.skipped > 0 {
+        job.r.blocked = true;
+        return false;
+    }
     let r = &mut job.r;
     let read = std::mem::take(&mut r.clip);
     let (lo, hi) = r.span;
@@ -693,10 +707,9 @@ fn after_read(job: &mut Job, cache: &mut Cache, seed: u64) -> bool {
                 out.extend(read.iter().filter(|(_, s)| !(skip_air && *s == AIR)).map(|(p, s)| (geo::add(*p, d), *s)));
             }
         }
-        Then::Move { from, delta, fill, skip_air } => {
-            let to = from.translated(delta);
-            out.extend(read.iter().filter(|(p, _)| !to.contains(*p)).map(|(p, _)| (*p, fill.pick(geo::roll(seed, *p)))));
-            out.extend(read.iter().filter(|(_, s)| !(skip_air && *s == AIR)).map(|(p, s)| (geo::add(*p, delta), *s)));
+        Then::Move { from, delta, fill, skip_air, shift } => {
+            out = geo::move_writes(from, delta, &read, skip_air, |p| fill.pick(geo::roll(seed, p)));
+            if shift { r.shift = Some((from, delta)); }
         }
         Then::Hollow { region, thickness, fill } => {
             let (w, h, l) = region.size();
@@ -722,7 +735,7 @@ fn after_read(job: &mut Job, cache: &mut Cache, seed: u64) -> bool {
     out.sort_by_key(|(at, _)| by_chunk(at));
     let (todo, states): (Vec<P>, Vec<u16>) = out.into_iter().unzip();
     (r.todo, r.at, r.chunk) = (todo, 0, None);
-    job.work = Work::States(states);
+    job.work = if moving && !r.todo.is_empty() { Work::CheckMove(states) } else { Work::States(states) };
     !r.todo.is_empty()
 }
 
@@ -781,11 +794,14 @@ fn player_of(server: &Server, owner: &str) -> Option<Player> {
     server.get_player_by_uuid(pumpkin_plugin_api::uuid::Uuid { high, low })
 }
 
-/// Keep at most `count` edits and `blocks` blocks, dropping the oldest.
-fn trim(list: &mut Vec<Edit>, count: usize, blocks: usize) {
-    while list.len() > count || (list.len() > 1 && list.iter().map(|e| e.blocks.len()).sum::<usize>() > blocks) {
-        list.remove(0);
+fn remember(s: &mut Session, r: &mut Run, work: &Work, cfg: &Config) {
+    if r.keep != Action::New && let Work::States(states) = work {
+        r.pending.extend(r.todo[r.at..].iter().copied().zip(states[r.at..].iter().copied()));
     }
+    s.history.finish(
+        r.keep, &r.dim, std::mem::take(&mut r.before), std::mem::take(&mut r.pending),
+        (cfg.history.clamp(1, 100), cfg.history_blocks.max(1)),
+    );
 }
 
 /// The lines of //distr: the commonest blocks of what was counted.
@@ -870,13 +886,14 @@ fn on_tick(server: Server) {
             continue;
         };
         let began = Instant::now();
+        job.r.chunk = None; // Load status can change between ticks.
         // How many positions to work before looking at the clock again: one write costs the
         // server anything from 10 microseconds to a millisecond (a block set in open sky relights
         // the whole column under it), a read a fraction of a microsecond. Start with one and
         // let the time the last ones took decide, so a slice ends within about a block of its share.
         let (mut stride, mut since, mut last) = (1u32, 0u32, began);
         // Writes can turn slow from one block to the next: never more than 16 between two looks
-        let most = if matches!(job.work, Work::Count(_) | Work::Distr(_) | Work::Copy(_, false) | Work::Read(_)) { 128 } else { 16 };
+        let most = if matches!(job.work, Work::Count(_) | Work::Distr(_) | Work::Copy(_, false) | Work::Read(_) | Work::CheckMove(_)) { 128 } else { 16 };
         while job.r.at < job.r.todo.len() {
             step(job, &world, &mut st.cache, seed, f, max);
             job.r.at += 1;
@@ -896,7 +913,7 @@ fn on_tick(server: Server) {
             }
         }
         tell_blocklog(&mut job.r);
-        let finished = job.r.at >= job.r.todo.len() && !(matches!(job.work, Work::Read(_)) && after_read(job, &mut st.cache, seed));
+        let finished = job.r.at >= job.r.todo.len() && !(matches!(job.work, Work::Read(_) | Work::CheckMove(_)) && after_read(job, &mut st.cache, seed));
         job.r.busy += began.elapsed();
         if finished {
             done.push((i, false));
@@ -917,6 +934,7 @@ fn on_tick(server: Server) {
         }
         let mut lines = vec![match (failed, &work) {
             (true, _) => msg(th, &format!("&cหยุดงาน {}: ไม่พบโลกนั้นแล้ว (แก้ไปแล้ว {} บล็อก)", r.label, r.changed), &format!("&c{} stopped: that world is gone ({} blocks changed)", r.label, r.changed)),
+            (false, _) if r.blocked || matches!(work, Work::CheckMove(_)) => msg(th, "&cไม่ได้ย้ายบล็อก ตรวจว่าโหลดพื้นที่ทั้งสองฝั่งแล้วและ //gmask อนุญาตทุกตำแหน่ง", "&cNothing moved. Load both areas and check that //gmask allows the entire move"),
             (false, Work::Count(_)) => msg(th, &format!("&dพบ {} บล็อก{notes}", r.found), &format!("&d{} blocks found{notes}", r.found)),
             (false, Work::Distr(_)) => String::new(),
             (false, Work::Copy(_, false)) => msg(th, &format!("&dคัดลอก {} บล็อก ยืนตรงจุดที่ต้องการแล้ว //paste{notes}", r.clip.len()), &format!("&d{} blocks copied; stand where you want them and //paste{notes}", r.clip.len())),
@@ -937,25 +955,20 @@ fn on_tick(server: Server) {
         }
         // The history and clipboard belong to someone who is still here
         let Some(p) = player_of(&server, &r.owner) else { continue };
-        let (count, blocks) = (st.cfg.history.clamp(1, 100), st.cfg.history_blocks.max(1));
         let s = st.sessions.entry(r.owner.clone()).or_default();
+        remember(s, &mut r, &work, &st.cfg);
+        if !failed && r.skipped == 0 && !r.blocked && r.dim == s.dim
+            && let Some((from, delta)) = r.shift
+            && let (Some(a), Some(b)) = (s.a, s.b)
+            && Region::new(a, b) == from
+        {
+            (s.a, s.b, s.redraw) = (Some(geo::add(a, delta)), Some(geo::add(b, delta)), true);
+            st.marks = true;
+        }
         if let Work::Copy(origin, _) = work {
             if !r.clip.is_empty() {
                 s.clip = Some(Clip { blocks: r.clip, origin, dim: r.dim.clone() });
             }
-        }
-        if !r.before.is_empty() {
-            let edit = Edit { dim: r.dim.clone(), blocks: r.before };
-            match r.keep {
-                Keep::Redo => s.redo.push(edit),
-                Keep::Undo => {
-                    s.redo.clear();
-                    s.undo.push(edit);
-                }
-                Keep::UndoKeepRedo => s.undo.push(edit),
-            }
-            trim(&mut s.undo, count, blocks);
-            trim(&mut s.redo, count, blocks);
         }
         if r.quiet {
             c::action_bar(&p, &if th { format!("&dbrush: {} บล็อก{notes}", r.changed) } else { format!("&dbrush: {} blocks{notes}", r.changed) });
@@ -1077,11 +1090,8 @@ fn schem_save(st: &mut State, p: &Player, name: &str) -> String {
     if files.len() >= max_files && !files.iter().any(|(n, _, _)| n == name) {
         return msg(th, &format!("&cมี schematic ครบ {max_files} ไฟล์แล้ว ลบของเก่าก่อน (//schem delete <ชื่อ>)"), &format!("&cThere are already {max_files} schematics; delete one first (//schem delete <name>)"));
     }
-    let dir = schem_dir();
-    let (tmp, path) = (dir.join(format!("{name}.tmp")), dir.join(format!("{name}.{EXT}")));
-    let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&tmp, &bytes)).and_then(|()| std::fs::rename(&tmp, &path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let path = schem_dir().join(format!("{name}.{EXT}"));
+    if c::files::write_atomic(&path, &bytes).is_err() {
         return msg(th, "&cเขียนไฟล์ไม่ได้", "&cCould not write the file");
     }
     c::log_info(&format!("{} saved schematic {name}: {} blocks, {kinds} kinds, {} bytes, {} us", p.get_name(), blocks.len(), bytes.len(), began.elapsed().as_micros()));
@@ -1209,7 +1219,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
             let at = match given.as_slice() {
                 [] => feet(p),
                 [x, y, z] => match (x.parse::<i32>(), y.parse::<i32>(), z.parse::<i32>()) {
-                    (Ok(x), Ok(y), Ok(z)) if x.abs() <= 30_000_000 && z.abs() <= 30_000_000 => (x, y, z),
+                    (Ok(x), Ok(y), Ok(z)) if x.unsigned_abs() <= 30_000_000 && z.unsigned_abs() <= 30_000_000 => (x, y, z),
                     _ => return usage(&format!("//{sub} [x y z]")),
                 },
                 _ => return usage(&format!("//{sub} [x y z]")),
@@ -1304,12 +1314,12 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
             let r = region!();
             let Some(raw) = arg(0) else { return usage("//count <mask>") };
             let mask = ok!(st.cache.mask(raw, th));
-            start(st, p, "count", r.chunk_order().collect(), Work::Count(mask), Keep::Undo)
+            start(st, p, "count", r.chunk_order().collect(), Work::Count(mask), Action::New)
         }
         "distr" => {
             let r = region!();
             // -d: every state on its own line (stairs by facing, logs by axis)
-            start(st, p, "distr", r.chunk_order().collect(), Work::Distr(flag("-d")), Keep::Undo)
+            start(st, p, "distr", r.chunk_order().collect(), Work::Distr(flag("-d")), Action::New)
         }
         "set" | "walls" | "faces" | "outline" | "replace" | "center" => {
             let r = region!();
@@ -1332,7 +1342,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 Some(f) => Work::Replace(f, pattern),
                 None => Work::Fill(pattern),
             };
-            start(st, p, sub, todo, work, Keep::Undo)
+            start(st, p, sub, todo, work, Action::New)
         }
         "replacenear" | "removenear" => {
             // A cube around the player
@@ -1349,7 +1359,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 return too_large(th, r.volume(), max);
             }
             let (mask, pattern) = (ok!(st.cache.mask(mask, th)), ok!(st.cache.pattern(pattern, th)));
-            start(st, p, sub, r.chunk_order().collect(), Work::Replace(mask, pattern), Keep::Undo)
+            start(st, p, sub, r.chunk_order().collect(), Work::Replace(mask, pattern), Action::New)
         }
         "line" => {
             let Some((a, b)) = st.sessions.get(&key(p)).filter(|s| s.dim == dim).and_then(|s| Some((s.a?, s.b?))) else { return need_sel };
@@ -1358,7 +1368,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
             if geo::line_len(a, b) > i64::from(max) {
                 return too_large(th, geo::line_len(a, b), max);
             }
-            start(st, p, sub, in_world(geo::line(a, b)), Work::Fill(pattern), Keep::Undo)
+            start(st, p, sub, in_world(geo::line(a, b)), Work::Fill(pattern), Action::New)
         }
         "overlay" | "naturalize" => {
             let r = region!();
@@ -1375,7 +1385,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 }
                 Work::Naturalize(ok!(st.cache.mask("grass_block,dirt,stone", th)), ids, r.min.1, r.max.1)
             };
-            start(st, p, sub, columns, work, Keep::Undo)
+            start(st, p, sub, columns, work, Action::New)
         }
         "hollow" => {
             let r = region!();
@@ -1388,7 +1398,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 None => 1,
             };
             let fill = ok!(st.cache.pattern(arg(1).unwrap_or("air"), th));
-            start(st, p, sub, r.chunk_order().collect(), Work::Read(Then::Hollow { region: r, thickness, fill }), Keep::Undo)
+            start(st, p, sub, r.chunk_order().collect(), Work::Read(Then::Hollow { region: r, thickness, fill }), Action::New)
         }
         "stack" | "move" => {
             let r = region!();
@@ -1409,17 +1419,16 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
             } else {
                 let fill = ok!(st.cache.pattern(arg(2).unwrap_or("air"), th));
                 let delta = geo::times(d.step(), n);
-                // -s: the selection goes along
-                if flag("-s") {
-                    if let Some(s) = st.sessions.get_mut(&key(p)) {
-                        let moved = Region::new(s.a.unwrap_or(r.min), s.b.unwrap_or(r.max)).translated(delta);
-                        (s.a, s.b, s.redraw) = (Some(moved.min), Some(moved.max), true);
-                        st.marks = true;
-                    }
+                let dest = r.translated(delta);
+                if dest.min.1 < lo || dest.max.1 > hi {
+                    return msg(th, "&cย้ายไม่ได้ ปลายทางเกินความสูงของโลก", "&cMove would leave the world height range");
                 }
-                Then::Move { from: r, delta, fill, skip_air: flag("-a") }
+                if r.move_volume(delta) > i64::from(max) {
+                    return too_large(th, r.move_volume(delta), max);
+                }
+                Then::Move { from: r, delta, fill, skip_air: flag("-a"), shift: flag("-s") }
             };
-            start(st, p, sub, r.chunk_order().collect(), Work::Read(then), Keep::Undo)
+            start(st, p, sub, r.chunk_order().collect(), Work::Read(then), Action::New)
         }
         "drain" | "fill" | "fillr" => {
             let at = feet(p);
@@ -1442,7 +1451,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 let pattern = ok!(st.cache.pattern(raw, th));
                 (Work::Flood(Flood::Fill { pattern, top: at.1, bottom: (at.1 - depth + 1).max(lo), recursive: sub == "fillr" }, at, i64::from(radius) * i64::from(radius)), vec![at])
             };
-            start(st, p, sub, in_world(seeds), work, Keep::Undo)
+            start(st, p, sub, in_world(seeds), work, Action::New)
         }
         "cyl" | "hcyl" | "sphere" | "hsphere" | "pyramid" | "hpyramid" => {
             let (ball, pyramid) = (sub.ends_with("sphere"), sub.ends_with("pyramid"));
@@ -1451,20 +1460,29 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
             let pattern = ok!(st.cache.pattern(raw, th));
             let Some(radius) = number(1, if ball || pyramid { 128 } else { 256 }) else { return usage(&u) };
             let hollow = sub.starts_with('h');
-            let tall = number(2, 384).unwrap_or(1);
+            let tall = if !ball && !pyramid && arg(2).is_some() {
+                let Some(height) = number(2, 384) else { return usage(&u) };
+                height
+            } else { 1 };
             // Refuse the clearly too large before building the list of positions
             let r = f64::from(radius);
-            let about = if ball { 4.19 * r * r * r } else if pyramid { 1.33 * r * r * r } else { 3.14 * r * r * f64::from(tall) };
+            let about = if ball {
+                (4.0 / 3.0) * std::f64::consts::PI * r * r * r
+            } else if pyramid {
+                (4.0 / 3.0) * r * r * r
+            } else {
+                std::f64::consts::PI * r * r * f64::from(tall)
+            };
             if !hollow && about * 0.9 > f64::from(max) {
                 return too_large(th, about as i64, max);
             }
             let at = feet(p);
             let todo = if ball { geo::sphere(at, radius, hollow) } else if pyramid { geo::pyramid(at, radius, hollow) } else { geo::cylinder(at, radius, tall, hollow) };
-            start(st, p, sub, in_world(todo), Work::Fill(pattern), Keep::Undo)
+            start(st, p, sub, in_world(todo), Work::Fill(pattern), Action::New)
         }
         "copy" | "cut" => {
             let r = region!();
-            start(st, p, sub, r.chunk_order().collect(), Work::Copy(feet(p), sub == "cut"), Keep::Undo)
+            start(st, p, sub, r.chunk_order().collect(), Work::Copy(feet(p), sub == "cut"), Action::New)
         }
         "paste" => {
             let (skip_air, original) = (flag("-a"), flag("-o"));
@@ -1483,7 +1501,7 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                     states.push(*state);
                 }
             }
-            start(st, p, "paste", todo, Work::States(states), Keep::Undo)
+            start(st, p, "paste", todo, Work::States(states), Action::New)
         }
         "rotate" | "flip" => {
             let xf = if sub == "rotate" {
@@ -1590,34 +1608,34 @@ fn run(sub: &str, st: &mut State, p: &Player, w: &[String]) -> String {
                 return msg(th, "&cงานก่อนหน้ายังไม่เสร็จ รอสักครู่หรือ //cancel", "&cYour previous edit is still running; wait or //cancel");
             }
             let s = st.sessions.entry(k).or_default();
-            let Some(edit) = (if undo { s.undo.pop() } else { s.redo.pop() }) else {
-                return msg(th, if undo { "&eไม่มีอะไรให้ย้อน" } else { "&eไม่มีอะไรให้ทำซ้ำ" }, if undo { "&eNothing to undo" } else { "&eNothing to redo" });
+            let blocks = match s.history.take(undo, &dim, max as usize) {
+                Ok(blocks) => blocks,
+                Err(Refused::Empty) => return msg(th, if undo { "&eไม่มีอะไรให้ย้อน" } else { "&eไม่มีอะไรให้ทำซ้ำ" }, if undo { "&eNothing to undo" } else { "&eNothing to redo" }),
+                Err(Refused::WrongWorld) => return msg(th, "&cการแก้นั้นอยู่อีกโลกหนึ่ง ไปที่โลกนั้นก่อน", "&cThat edit is in another world. Go there first"),
+                Err(Refused::TooLarge(n)) => return too_large(th, n as i64, max),
             };
-            if edit.dim != dim {
-                let line = msg(th, "&cการแก้นั้นอยู่อีกโลกหนึ่ง ไปที่โลกนั้นก่อน", "&cThat edit is in another world; go there first");
-                if undo { s.undo.push(edit) } else { s.redo.push(edit) }
-                return line;
-            }
-            let (todo, states): (Vec<P>, Vec<u16>) = edit.blocks.into_iter().unzip();
-            start(st, p, sub, todo, Work::States(states), if undo { Keep::Redo } else { Keep::UndoKeepRedo })
+            let (todo, states): (Vec<P>, Vec<u16>) = blocks.into_iter().unzip();
+            start(st, p, sub, todo, Work::States(states), if undo { Action::Undo } else { Action::Redo })
         }
         "cancel" => {
             let k = key(p);
-            let before = st.jobs.len();
-            // What was already changed stays undoable
-            let mut kept = Vec::new();
-            for mut job in std::mem::take(&mut st.jobs) {
-                if job.r.owner == k {
-                    tell_blocklog(&mut job.r);
-                    if !job.r.before.is_empty() {
-                        st.sessions.entry(k.clone()).or_default().undo.push(Edit { dim: job.r.dim, blocks: job.r.before });
-                    }
-                } else {
-                    kept.push(job);
-                }
+            let Some(i) = st.jobs.iter().position(|j| j.r.owner == k) else {
+                return msg(th, "&eไม่มีงานที่กำลังทำ", "&eNo edit is running");
+            };
+            let Job { mut r, work } = st.jobs.remove(i);
+            tell_blocklog(&mut r);
+            let s = st.sessions.entry(k).or_default();
+            remember(s, &mut r, &work, &st.cfg);
+            if let Work::Copy(origin, true) = work && !r.clip.is_empty() {
+                s.clip = Some(Clip { blocks: r.clip, origin, dim: r.dim });
             }
-            st.jobs = kept;
-            if st.jobs.len() < before { msg(th, "&dยกเลิกงานแล้ว (//undo ย้อนส่วนที่ทำไปได้)", "&dEdit cancelled (//undo reverts what was done)") } else { msg(th, "&eไม่มีงานที่กำลังทำ", "&eNo edit is running") }
+            if r.changed == 0 {
+                msg(th, "&dยกเลิกงานแล้ว ยังไม่ได้เปลี่ยนบล็อก", "&dEdit cancelled before any blocks changed")
+            } else if r.keep == Action::Undo {
+                msg(th, "&dหยุดย้อนแล้ว ใช้ //undo ต่อ หรือ //redo เพื่อคืนส่วนที่ย้อนไป", "&dUndo paused. Use //undo to continue or //redo to restore the reverted blocks")
+            } else {
+                msg(th, "&dยกเลิกงานแล้ว (//undo ย้อนส่วนที่ทำไปได้)", "&dEdit cancelled (//undo reverts what was done)")
+            }
         }
         _ => help(th),
     }
@@ -1645,7 +1663,8 @@ impl CommandHandler for Cmd {
         let line = match (sub.as_str(), c::sender_player(&sender)) {
             ("version", _) => msg(th, &format!("&fWorldTools {VERSION}"), &format!("&fWorldTools {VERSION}")),
             ("reload", _) => {
-                st.cfg = c::load_config("config.toml");
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                st.cfg = cfg;
                 msg(th, "&aโหลดไฟล์ตั้งค่าใหม่แล้ว", "&aConfiguration reloaded")
             }
             // Files can be looked after from the console too
@@ -1728,7 +1747,7 @@ fn stroke(p: &Player, clicked: Option<P>) {
     let shape = if brush.cylinder { geo::cylinder(at, brush.radius, brush.height, false) } else { geo::sphere(at, brush.radius, false) };
     let todo: Vec<P> = shape.into_iter().filter(|b| b.1 >= lo && b.1 <= hi).collect();
     let work = Work::Fill(brush.pattern.clone());
-    let line = start(st, p, "brush", todo, work, Keep::Undo);
+    let line = start(st, p, "brush", todo, work, Action::New);
     if !line.is_empty() {
         c::action_bar(p, &line);
     }

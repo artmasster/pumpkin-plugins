@@ -128,9 +128,16 @@ pub struct Memory {
     pub strikes: VecDeque<f64>,
 }
 
+impl Memory {
+    pub fn relevant(&self, cfg: &Config, now: f64) -> bool {
+        self.last.is_some_and(|at| now - at < cfg.cooldown.max(f64::from(cfg.repeat_seconds))) ||
+            (cfg.strikes > 0 && self.strikes.back().is_some_and(|at| now - at < 600.0))
+    }
+}
+
 /// Is this a server address or link that is not allowed?
 pub fn advert(cfg: &Config, line: &str) -> bool {
-    let lower = line.to_lowercase();
+    let lower = line.to_lowercase().replace(['\u{200b}', '\u{200c}', '\u{200d}', '\u{feff}'], "").replace(['。', '．'], ".");
     // Dots written as words or spaces
     let joined = lower.replace(" dot ", ".").replace("(dot)", ".").replace("[dot]", ".").replace(" . ", ".").replace(", ", ".");
     for word in joined.split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')') {
@@ -138,8 +145,12 @@ pub fn advert(cfg: &Config, line: &str) -> bool {
         if word.is_empty() || !word.contains('.') {
             continue;
         }
-        let host = word.split(['/', ':']).next().unwrap_or(word);
+        let location = word.split_once("://").map_or(word, |(_, address)| address);
+        let authority = location.split(['/', '?', '#']).next().unwrap_or(location);
+        let server = authority.rsplit('@').next().unwrap_or(authority);
+        let host = server.split(':').next().unwrap_or(server).trim_end_matches('.');
         let host = host.strip_prefix("www.").unwrap_or(host);
+        if cfg.allowed_domains.iter().any(|d| host == d || host.ends_with(&format!(".{d}"))) { continue; }
         // An IP address
         let parts: Vec<&str> = host.split('.').collect();
         if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit())) {
@@ -147,7 +158,7 @@ pub fn advert(cfg: &Config, line: &str) -> bool {
         }
         let Some(tld) = parts.last() else { continue };
         let named = parts.len() >= 2 && parts.iter().all(|p| !p.is_empty()) && TLDS.contains(tld);
-        if named && !cfg.allowed_domains.iter().any(|d| host == d || host.ends_with(&format!(".{d}"))) {
+        if named {
             return true;
         }
     }
@@ -244,9 +255,10 @@ pub fn cut_repeats(text: &str, max: usize) -> String {
 
 /// Note a stopped line; true when the player has `cfg.strikes` within 10 minutes.
 pub fn strike(cfg: &Config, mem: &mut Memory, now: f64) -> bool {
+    if cfg.strikes == 0 { return false; }
     mem.strikes.retain(|t| now - t < 600.0);
     mem.strikes.push_back(now);
-    if cfg.strikes > 0 && mem.strikes.len() >= cfg.strikes as usize {
+    if mem.strikes.len() >= cfg.strikes as usize {
         mem.strikes.clear();
         return true;
     }
@@ -320,6 +332,11 @@ mod tests {
         assert!(advert(&cfg, "join play.otherserver.net now"));
         assert!(advert(&cfg, "ip 203.0.113.5"));
         assert!(advert(&cfg, "otherserver dot com"));
+        assert!(advert(&cfg, "check https://otherserver.net:25565/site"));
+        assert!(advert(&cfg, "https://mcsv.me@otherserver.net/x"));
+        assert!(advert(&cfg, "other\u{200b}server．net"));
+        assert!(!advert(&cfg, "https://pk-plugin.mcsv.me/?page=1"));
+        assert!(!advert(&cfg, "https://mcsv.me/path/example.org"));
         assert!(!advert(&cfg, "see mcsv.me"));
         assert!(!advert(&cfg, "panel.mcsv.me/servers"));
         assert!(!advert(&cfg, "version 1.21.4 is out"));
@@ -338,6 +355,17 @@ mod tests {
         assert_eq!(check(&cfg, &w, &mut m, "nooooooooo", 40.0, false), Verdict::Send("noooo".into()));
         // Staff are not slowed or shortened
         assert!(matches!(check(&cfg, &w, &mut m, "x", 40.1, true), Verdict::Send(_)));
+    }
+
+    #[test]
+    fn inactive_history_expires_and_disabled_strikes_use_no_space() {
+        let mut mem = Memory::default();
+        let cfg = Config::default();
+        assert!(!strike(&cfg, &mut mem, 1.0));
+        assert!(mem.strikes.is_empty());
+        let _ = check(&cfg, &[], &mut mem, "hello", 2.0, false);
+        assert!(mem.relevant(&cfg, 21.0));
+        assert!(!mem.relevant(&cfg, 22.0));
     }
 
     #[test]

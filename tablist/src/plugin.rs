@@ -79,6 +79,14 @@ fn load() -> Config {
 
 /// Take our teams and sidebars off every world (reload and unload).
 fn clear(st: &mut State, server: &Server) {
+    for p in server.get_all_players() {
+        let Some(old) = st.shown.get(&key(&p)) else { continue };
+        if !old.name.is_empty() { p.set_tab_list_name(None); }
+        if old.order != 0 { p.set_tab_list_order(0); }
+        if !old.header.is_empty() || !old.footer.is_empty() {
+            p.set_tab_list_header_footer(c::color(""), c::color(""));
+        }
+    }
     for w in server.get_all_worlds() {
         let dim = w.get_dimension();
         let sb = w.get_scoreboard();
@@ -138,17 +146,22 @@ fn update(st: &mut State, server: &Server) {
         };
         let mut old = st.shown.remove(&k).unwrap_or_default();
         // Another plugin may have set the name since (Basics does on join and rank change): say it again now and then
-        if st.tick % (st.cfg.interval * 15) == 0 {
+        if !now.name.is_empty() && st.tick.is_multiple_of(st.cfg.interval * 15) {
             old.name.clear();
         }
-        if now.name != old.name && !now.name.is_empty() {
-            p.set_tab_list_name(Some(c::color(&now.name)));
+        if now.name != old.name {
+            p.set_tab_list_name((!now.name.is_empty()).then(|| c::color(&now.name)));
         }
         if now.order != old.order {
             p.set_tab_list_order(now.order);
         }
-        if (now.header != old.header || now.footer != old.footer) && !(now.header.is_empty() && now.footer.is_empty()) {
+        if now.header != old.header || now.footer != old.footer {
             p.set_tab_list_header_footer(c::color(&now.header), c::color(&now.footer));
+        }
+        if now.team != old.team && let Some((previous, team)) = old.team.split_once('|')
+            && let Some(w) = c::game::world_named(server, previous)
+        {
+            w.get_scoreboard().remove_player_from_team(team, &p.get_name());
         }
         if now.team != old.team && !now.team.is_empty() {
             let sb = world.get_scoreboard();
@@ -169,7 +182,10 @@ fn update(st: &mut State, server: &Server) {
             }
             let mut vars = shared.to_vec();
             vars.push(("time", cfg::clock(w.get_time_of_day())));
-            let rows = c::placeholders_many(&cfg::sidebar_rows(&st.cfg.sidebar.lines, &vars), None);
+            // Two different placeholders can produce the same row. Deduplicate
+            // and translate colour codes only after all substitutions.
+            let templates: Vec<_> = st.cfg.sidebar.lines.iter().map(|s| cfg::fill(s, &vars)).collect();
+            let rows = cfg::sidebar_rows(&c::placeholders_many(&templates, None), &[]);
             let sb = w.get_scoreboard();
             let old = match st.sidebars.get(&dim) {
                 Some(old) => old.clone(),
@@ -215,8 +231,9 @@ impl CommandHandler for Cmd {
             Some("reload") => {
                 let Some(mut guard) = try_lock() else { return Ok(0) };
                 if let Some(st) = guard.as_mut() {
+                    let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
                     clear(st, &server);
-                    st.cfg = load();
+                    st.cfg = cfg.cleaned();
                     update(st, &server);
                 }
                 if th { "&aโหลดไฟล์ตั้งค่าใหม่แล้ว" } else { "&aConfiguration reloaded" }.to_owned()
@@ -235,9 +252,14 @@ type Data<E> = <E as FromIntoEvent>::Data;
 
 struct OnLeave;
 impl EventHandler<PlayerLeaveEvent> for OnLeave {
-    fn handle(&self, _server: Server, e: Data<PlayerLeaveEvent>) -> Data<PlayerLeaveEvent> {
+    fn handle(&self, server: Server, e: Data<PlayerLeaveEvent>) -> Data<PlayerLeaveEvent> {
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
-            st.shown.remove(&key(&e.player));
+            if let Some(old) = st.shown.remove(&key(&e.player))
+                && let Some((dim, team)) = old.team.split_once('|')
+                && let Some(w) = c::game::world_named(&server, dim)
+            {
+                w.get_scoreboard().remove_player_from_team(team, &e.player.get_name());
+            }
         }
         e
     }
@@ -295,8 +317,11 @@ impl Plugin for TabList {
         Ok(())
     }
 
-    fn on_unload(&self, _context: Context) -> Result<(), String> {
-        c::remove_file("status.json");
+    fn on_unload(&self, context: Context) -> Result<(), String> {
+        if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
+            clear(st, &context.get_server());
+        }
+        c::mark_stopped();
         Ok(())
     }
 }

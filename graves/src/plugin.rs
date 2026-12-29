@@ -112,7 +112,8 @@ fn died(st: &mut State, p: &Player) {
         return;
     }
     let pos = p.get_position();
-    st.yard.next_id += 1;
+    let Some(next_id) = st.yard.next_id.checked_add(1) else { return };
+    st.yard.next_id = next_id;
     let grave = Grave { id: st.yard.next_id, owner: c::game::key(p), owner_name: p.get_name(), world: world.get_dimension(), x: pos.0, y: defs::grave_y(pos.1, world.get_min_y()), z: pos.2, made: c::now_secs(), items };
     st.yard.graves.push(grave.clone());
     if !save(st) {
@@ -206,31 +207,58 @@ fn open(st: &mut State, p: &Player, id: u64) {
     let admin = p.has_permission(&format!("{NS}:admin"));
     let Some(at) = st.yard.graves.iter().position(|g| g.id == id) else { return };
     let g = st.yard.graves[at].clone();
+    if g.expired(&st.cfg, now) {
+        c::action_bar(p, &msg(th, "&cหลุมศพนี้หมดเวลาแล้ว", "&cThis grave expired"));
+        return;
+    }
     if !g.may_open(&st.cfg, &c::game::key(p), admin, now) {
-        let wait = (g.made + u64::from(st.cfg.public_minutes) * 60).saturating_sub(now);
+        let wait = g.made.saturating_add(u64::from(st.cfg.public_minutes) * 60).saturating_sub(now);
         c::action_bar(p, &msg(th, &format!("&cหลุมศพของ {}{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(เปิดได้ทุกคนในอีก {})", defs::span(th, wait)) } else { String::new() }), &format!("&cThis is {}'s grave{}", g.owner_name, if st.cfg.public_minutes > 0 { format!(" &7(anyone may open it in {})", defs::span(th, wait)) } else { String::new() })));
         return;
     }
     let free = |slot: u8| read_slot(p, slot).is_none();
     let plan = defs::placement(&g.items, &free);
-    let mut moved = Vec::new();
+    let mut grant = Vec::new();
+    let mut moved = vec![false; g.items.len()];
+    let mut unreadable = false;
     for (i, slot) in plan {
         let k = &g.items[i];
-        if let Some(stack) = c::make_stack(&c::items::decode(&k.item), k.count) {
-            write_slot(p, slot, Some(stack));
-            moved.push(i);
+        let item = c::items::decode(&k.item);
+        if !item.lossy && let Some(stack) = c::make_stack(&item, k.count) {
+            grant.push((slot, stack));
+            moved[i] = true;
+        } else {
+            unreadable = true;
         }
     }
-    let left: Vec<Kept> = g.items.iter().enumerate().filter(|(i, _)| !moved.contains(i)).map(|(_, k)| k.clone()).collect();
-    if left.is_empty() {
-        st.yard.graves.remove(at);
-        hide(st, id);
-        c::tell(p, &msg(th, &format!("&aได้ของคืนครบ {} ชิ้น", moved.len()), &format!("&aAll {} item(s) are back", moved.len())));
-    } else {
-        st.yard.graves[at].items = left.clone();
-        c::tell(p, &msg(th, &format!("&6ได้คืน {} ชิ้น เหลือในหลุมศพ {} ชิ้น (กระเป๋าเต็ม)", moved.len(), left.len()), &format!("&6{} item(s) back, {} still in the grave (inventory full)", moved.len(), left.len())));
+    let left: Vec<Kept> = g.items.iter().enumerate().filter(|(i, _)| !moved[*i]).map(|(_, k)| k.clone()).collect();
+    let n = grant.len();
+    if n > 0 {
+        if left.is_empty() {
+            st.yard.graves.remove(at);
+        } else {
+            st.yard.graves[at].items = left.clone();
+        }
+        if !save(st) {
+            if left.is_empty() { st.yard.graves.insert(at, g); } else { st.yard.graves[at] = g; }
+            c::tell(p, &c::save_error(th));
+            return;
+        }
+        for (slot, stack) in grant {
+            write_slot(p, slot, Some(stack));
+        }
     }
-    save(st);
+    if left.is_empty() {
+        hide(st, id);
+        c::tell(p, &msg(th, &format!("&aได้ของคืนครบ {n} กอง"), &format!("&aAll {n} stack(s) are back")));
+    } else {
+        c::tell(p, &msg(th, &format!("&6ได้คืน {n} กอง ยังเก็บไว้ในหลุมศพ {} กอง", left.len()), &format!("&6Returned {n} stack(s), {} still in the grave", left.len())));
+        if unreadable {
+            c::tell(p, &msg(th, "&cอ่านข้อมูลของบางชิ้นไม่ได้ กรุณาแจ้งผู้ดูแล", "&cSome items could not be read. Please tell an admin."));
+        } else {
+            c::action_bar(p, &c::game::DeliveryError::Full.message(th));
+        }
+    }
 }
 
 fn on_tick(server: Server) {
@@ -249,14 +277,16 @@ fn on_tick(server: Server) {
         let now = c::now_secs();
         let gone: Vec<u64> = st.yard.graves.iter().filter(|g| g.expired(&st.cfg, now)).map(|g| g.id).collect();
         if !gone.is_empty() {
+            let mut next = st.yard.clone();
+            next.graves.retain(|g| !gone.contains(&g.id));
+            if !c::save_json(FILE, &next) { return; }
             for id in &gone {
                 hide(st, *id);
                 if let Some(g) = st.yard.graves.iter().find(|g| g.id == *id) {
                     c::log_info(&format!("grave {} of {} ran out with {} item(s)", g.id, g.owner_name, g.items.len()));
                 }
             }
-            st.yard.graves.retain(|g| !gone.contains(&g.id));
-            save(st);
+            st.yard = next;
         }
         look_around(st, &server);
     }
@@ -337,14 +367,22 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         }
         Some("remove") if admin => {
             let Some(id) = w.get(1).and_then(|n| n.trim_start_matches('#').parse::<u64>().ok()) else { return vec![msg(th, "&f/graves remove <เลข>", "&f/graves remove <number>")] };
-            hide(st, id);
             let before = st.yard.graves.len();
-            st.yard.graves.retain(|g| g.id != id);
-            save(st);
+            if let Some(at) = st.yard.graves.iter().position(|g| g.id == id) {
+                let g = st.yard.graves.remove(at);
+                if !save(st) {
+                    st.yard.graves.insert(at, g);
+                    return vec![c::save_error(th)];
+                }
+                hide(st, id);
+            }
             vec![if st.yard.graves.len() < before { msg(th, "&aลบแล้ว (ของในหลุมหายไปด้วย)", "&aRemoved (with its items)") } else { msg(th, "&cไม่มีหลุมศพนี้", "&cNo such grave") }]
         }
         Some("reload") if admin => {
-            st.cfg = c::load_config::<Config>("config.toml").cleaned();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
             vec![msg(st.cfg.thai(), "&aอ่านค่าตั้งใหม่แล้ว", "&aSettings read again")]
         }
         Some("version") => vec![format!("Graves {VERSION}")],
@@ -399,7 +437,8 @@ impl Plugin for Graves {
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "List your graves".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Open and manage every grave".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let cfg = c::load_config::<Config>("config.toml").cleaned();
-        let yard: Yard = c::load_json(FILE).unwrap_or_default();
+        let mut yard: Yard = c::load_state(FILE)?;
+        if !yard.restore() { return Err(format!("{FILE} (invalid grave, ID or item slot)")); }
         c::log_info(&format!("{} grave(s)", yard.graves.len()));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, yard, shown: HashMap::new(), boxes: HashMap::new(), opens: Vec::new(), tick: 0 });
         let cmd = Command::new(&[NS.to_owned(), "grave".to_owned()], "Graves").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));

@@ -89,8 +89,12 @@ impl Region {
         self.members.contains_key(key) || self.owners.contains_key(key)
     }
 
-    pub fn volume(&self) -> i64 {
-        (0..3).map(|i| i64::from(self.max[i] - self.min[i] + 1)).product()
+    pub fn volume(&self) -> i128 {
+        (0..3).map(|i| i128::from(self.max[i]) - i128::from(self.min[i]) + 1).product()
+    }
+
+    fn order(&self) -> (bool, std::cmp::Reverse<i32>, i128) {
+        (self.global(), std::cmp::Reverse(self.priority), self.volume())
     }
 }
 
@@ -109,27 +113,42 @@ pub enum Say {
 }
 
 impl Map {
+    pub fn valid(&self) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        self.regions.iter().all(|r| {
+            valid_id(&r.id)
+                && !r.world.is_empty()
+                && ids.insert((&r.id, r.global().then_some(&r.world)))
+                && (0..3).all(|i| r.min[i] <= r.max[i])
+                && r.flags.iter().all(|(name, value)| flag_value(name, value).ok().flatten().as_ref() == Some(value))
+        })
+    }
+
     /// Regions at a block, highest priority first, the global one last.
     pub fn at(&self, world: &str, x: i32, y: i32, z: i32) -> Vec<&Region> {
         let mut found: Vec<&Region> = self.regions.iter().filter(|r| r.contains(world, x, y, z)).collect();
-        found.sort_by(|a, b| a.global().cmp(&b.global()).then(b.priority.cmp(&a.priority)).then(a.volume().cmp(&b.volume())));
+        found.sort_by_key(|r| r.order());
         found
     }
 
     /// A yes-or-no flag at a block for a player (`None` = not a player). Members of the region
     /// that decides pass the flags of their own region for `build`, `interact` and `entry`.
     pub fn say(&self, flag: &str, world: &str, x: i32, y: i32, z: i32, player: Option<&str>) -> Say {
-        for r in self.at(world, x, y, z) {
-            match r.flags.get(flag).map(String::as_str) {
-                Some("allow") => return Say::Allow,
-                Some("deny") => {
-                    let passes = matches!(flag, "build" | "interact" | "entry") && player.is_some_and(|p| r.knows(p));
-                    return if passes { Say::Allow } else { Say::Deny };
-                }
-                _ => {}
-            }
+        // Movement and damage events need only the winning rule. Avoid
+        // allocating and sorting the entire set for each block or event.
+        let rule = self.regions.iter()
+            .filter(|r| r.contains(world, x, y, z))
+            .filter_map(|r| match r.flags.get(flag)?.as_str() {
+                "allow" => Some((r, Say::Allow)),
+                "deny" => Some((r, Say::Deny)),
+                _ => None,
+            })
+            .min_by_key(|(region, _)| region.order());
+        match rule {
+            Some((r, Say::Deny)) if matches!(flag, "build" | "interact" | "entry") && player.is_some_and(|p| r.knows(p)) => Say::Allow,
+            Some((_, say)) => say,
+            None => Say::Unset,
         }
-        Say::Unset
     }
 
     /// A text flag where the regions decide it.
@@ -149,6 +168,9 @@ impl Map {
 
 /// `allow`, `deny` or text for a flag; `none` clears it. Err = what is wrong.
 pub fn flag_value(flag: &str, value: &str) -> Result<Option<String>, (String, String)> {
+    if !SWITCHES.contains(&flag) && !TEXTS.contains(&flag) {
+        return Err((format!("ไม่รู้จัก flag {flag}"), format!("unknown flag {flag}")));
+    }
     if value.eq_ignore_ascii_case("none") || value.is_empty() {
         return Ok(None);
     }
@@ -213,6 +235,22 @@ mod tests {
         // Members do not pass pvp
         assert_eq!(m.say("pvp", "w", -5, 50, -5, Some("m")), Say::Deny);
         assert_eq!(m.ids_at("w", 2, 50, 2), vec!["spawn".to_owned(), "arena".to_owned()]);
+    }
+
+    #[test]
+    fn validates_worlds_flags_and_ids_before_reload() {
+        let mut m = map();
+        assert!(m.valid());
+        m.regions.push(Region::new(GLOBAL, "other", [0; 3], [0; 3]));
+        assert!(m.valid());
+        m.regions.push(m.regions[0].clone());
+        assert!(!m.valid());
+        m.regions.pop();
+        m.regions[0].flags.insert("build".into(), "invalid".into());
+        assert!(!m.valid());
+        assert!(flag_value("typo", "none").is_err());
+        let r = Region::new("large", "w", [i32::MIN; 3], [i32::MAX; 3]);
+        assert_eq!(r.volume(), 1_i128 << 96);
     }
 
     #[test]

@@ -30,6 +30,7 @@ plugin = [
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 pumpkin = { workspace = true, optional = true }
 pumpkin-util = { workspace = true, optional = true }
 pumpkin-api-macros = { workspace = true, optional = true }

@@ -51,7 +51,7 @@ const SWEEP_EVERY: u64 = 100;
 const ITEM_KEY: &str = "id";
 
 /// What one player chose, by slot.
-type Chosen = BTreeMap<Slot, String>;
+use crate::defs::Chosen;
 
 /// A cosmetic that is on a player now.
 struct On {
@@ -82,6 +82,7 @@ struct Win {
     slot: Slot,
     page: usize,
     inv: Inventory,
+    ids: Vec<String>,
 }
 
 struct State {
@@ -124,26 +125,14 @@ fn key(p: &Player) -> String {
 
 // ---- the owner's files ------------------------------------------------------------
 
-fn load() -> (Config, Vec<Cosmetic>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Cosmetic>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("cosmetics").exists();
-    let _ = std::fs::create_dir_all(c::data_path("cosmetics"));
-    if first {
-        let _ = std::fs::write(c::data_path("cosmetics/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("cosmetics")).map(|dir| dir.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("cosmetics/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_cosmetics(&file, &text, cfg.permission_by_default, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้ (ต้องเป็นข้อความ UTF-8)", "cannot be read (it must be UTF-8 text)")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("cosmetics"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, cfg.permission_by_default, &mut notes)
+    })?;
     let list = defs::merge_cosmetics(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 /// Ask the Models plugin which models it has, and say which cosmetics name one it does not have.
@@ -436,26 +425,12 @@ fn take_all_off(worn: Worn) {
     }
 }
 
-fn save_chosen(st: &State) {
-    c::save_json(PLAYERS_FILE, &st.chosen);
-}
-
-fn choose(st: &mut State, p: &Player, slot: Slot, id: Option<&str>) {
-    let k = key(p);
-    let mine = st.chosen.entry(k.clone()).or_default();
-    match id {
-        Some(id) => {
-            mine.insert(slot, id.to_owned());
-        }
-        None => {
-            mine.remove(&slot);
-        }
+fn choose(st: &mut State, p: &Player, slots: &[Slot], id: Option<&str>) -> bool {
+    if !defs::change(&mut st.chosen, &key(p), slots, id, |next| c::save_json(PLAYERS_FILE, next)) {
+        return false;
     }
-    if mine.is_empty() {
-        st.chosen.remove(&k);
-    }
-    save_chosen(st);
     fit(st, p);
+    true
 }
 
 fn on_tick(server: Server) {
@@ -565,22 +540,25 @@ fn open(st: &mut State, p: &Player, slot: Slot) {
     let gui = Gui::new(Screen::Generic9x6, c::color(if th { "&8ตู้เสื้อผ้า" } else { "&8Wardrobe" }));
     gui.set_allow_grab_items(false);
     gui.set_allow_put_items(false);
-    let mut win = Win { slot, page: 0, inv: gui.get_inventory() };
-    win.page = draw(st, p, &win);
+    let mut win = Win { slot, page: 0, inv: gui.get_inventory(), ids: Vec::new() };
+    draw(st, p, &mut win);
     st.wins.insert(p.get_name().to_ascii_lowercase(), win);
     p.open_gui(gui);
 }
 
-/// Fill the wardrobe with its page. Returns the page it is on.
-fn draw(st: &State, p: &Player, win: &Win) -> usize {
+/// Remember exactly what each slot shows until the next redraw.
+fn draw(st: &State, p: &Player, win: &mut Win) {
     let th = st.cfg.thai();
     let list = usable(st, p, win.slot);
     let total = list.len().div_ceil(PAGE).max(1);
     let page = win.page.min(total - 1);
+    win.page = page;
+    win.ids.clear();
     let wearing = st.chosen.get(&key(p)).and_then(|m| m.get(&win.slot)).cloned();
     let inv = &win.inv;
     inv.clear();
     for (i, cosmetic) in list.iter().skip(page * PAGE).take(PAGE).enumerate() {
+        win.ids.push(cosmetic.id.clone());
         let stack = icon(cosmetic);
         stack.set_custom_name(Some(upright(&cosmetic.name)));
         let mut lore: Vec<TextComponent> = cosmetic.lore.iter().map(|l| upright(l)).collect();
@@ -622,7 +600,6 @@ fn draw(st: &State, p: &Player, win: &Win) -> usize {
     if wearing.is_some() {
         inv.set_item(OFF_SLOT as u32, Some(button("minecraft:barrier", &format!("&c{} {}", if th { "ถอด" } else { "Take off:" }, win.slot.label(th)))));
     }
-    page
 }
 
 /// A click while the wardrobe is open. True = it was ours (the click is cancelled).
@@ -630,36 +607,34 @@ fn on_click(st: &mut State, p: &Player, raw_slot: i16) -> bool {
     let name = p.get_name().to_ascii_lowercase();
     let Some(mut win) = st.wins.remove(&name) else { return false };
     let th = st.cfg.thai();
-    let list: Vec<String> = usable(st, p, win.slot).iter().map(|c| c.id.clone()).collect();
-    let total = list.len().div_ceil(PAGE).max(1);
+    let total = usable(st, p, win.slot).len().div_ceil(PAGE).max(1);
     let mut again = true;
     match raw_slot {
         PREV_SLOT if win.page > 0 => win.page -= 1,
         NEXT_SLOT if win.page + 1 < total => win.page += 1,
-        OFF_SLOT => choose(st, p, win.slot, None),
+        OFF_SLOT => {
+            if !choose(st, p, &[win.slot], None) { c::tell(p, &c::save_error(th)); }
+        }
         slot if TAB_SLOTS.contains(&slot) => {
             let at = TAB_SLOTS.iter().position(|s| *s == slot).unwrap_or(0);
             (win.slot, win.page) = (Slot::ALL[at], 0);
         }
-        slot if (0..PAGE as i16).contains(&slot) => match list.get(win.page * PAGE + slot as usize) {
-            Some(id) => {
+        slot if (0..PAGE as i16).contains(&slot) => {
+            if let Some(id) = win.ids.get(slot as usize)
+                && find(st, id).is_some_and(|c| c.slot == win.slot && may_wear(p, c))
+            {
                 let wearing = st.chosen.get(&key(p)).and_then(|m| m.get(&win.slot)) == Some(id);
-                if wearing {
-                    choose(st, p, win.slot, None);
-                } else {
-                    let id = id.clone();
-                    choose(st, p, win.slot, Some(&id));
-                    if hidden(st, p) {
-                        c::tell(p, &msg(th, "&7จะเห็นเมื่อคุณไม่ได้ล่องหนหรือเป็นผู้ชม", "&7It shows once you are not invisible or a spectator"));
-                    }
+                if !choose(st, p, &[win.slot], (!wearing).then_some(id.as_str())) {
+                    c::tell(p, &c::save_error(th));
+                } else if !wearing && hidden(st, p) {
+                    c::tell(p, &msg(th, "&7จะเห็นเมื่อคุณไม่ได้ล่องหนหรือเป็นผู้ชม", "&7It shows once you are not invisible or a spectator"));
                 }
             }
-            None => again = false,
-        },
+        }
         _ => again = false,
     }
     if again {
-        win.page = draw(st, p, &win);
+        draw(st, p, &mut win);
     }
     st.wins.insert(name, win);
     true
@@ -798,7 +773,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 let node = cosmetic.permission.clone().unwrap_or_default();
                 return vec![msg(th, &format!("&c{} ยังใส่ชิ้นนี้ไม่ได้: ต้องมีสิทธิ์ {node}", p.get_name()), &format!("&c{} may not wear this one: it needs {node}", p.get_name()))];
             }
-            choose(st, &p, cosmetic.slot, Some(&cosmetic.id));
+            if !choose(st, &p, &[cosmetic.slot], Some(&cosmetic.id)) { return vec![c::save_error(th)]; }
             vec![msg(th, &format!("&a{} ใส่ {} แล้ว", p.get_name(), cosmetic.name), &format!("&a{} now wears {}", p.get_name(), cosmetic.name))]
         }
         Some("remove") => {
@@ -813,9 +788,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 Err(line) => return vec![line],
             };
             let what = slots.iter().map(|s| s.label(th)).collect::<Vec<_>>().join(", ");
-            for slot in slots {
-                choose(st, &p, slot, None);
-            }
+            if !choose(st, &p, &slots, None) { return vec![c::save_error(th)]; }
             vec![msg(th, &format!("&aถอด {what} ของ {} แล้ว", p.get_name()), &format!("&aTook {what} off {}", p.get_name()))]
         }
         Some("list") if admin => {
@@ -843,7 +816,10 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("reload") if admin => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             (st.cfg, st.list, st.notes) = (cfg, list, notes);
             ask_models(st);
             // Everything is put on again from the new files at the next look
@@ -902,8 +878,8 @@ impl Plugin for Cosmetics {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Open the wardrobe".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage cosmetics and dress other players".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let chosen = c::load_json::<BTreeMap<String, Chosen>>(PLAYERS_FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let chosen = c::load_state::<BTreeMap<String, Chosen>>(PLAYERS_FILE)?;
         c::log_info(&format!("{} cosmetic(s), {} player(s) chose some{}", list.len(), chosen.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/cosmetics info)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, chosen, worn: HashMap::new(), wins: HashMap::new(), models: None, capped: Default::default(), tick: 0 });
         // No `.suggest()`: Pumpkin 0.2.2 panics when a console that is a TTY asks a WASM plugin for suggestions

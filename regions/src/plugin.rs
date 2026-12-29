@@ -25,6 +25,7 @@ const FILE: &str = "regions.json";
 struct State {
     cfg: Config,
     map: Map,
+    unavailable: bool,
     /// Selection corners by sender.
     corners: HashMap<String, (Option<(String, [i32; 3])>, Option<(String, [i32; 3])>)>,
     /// The regions each player was in, for greetings.
@@ -45,12 +46,6 @@ fn try_lock() -> Option<std::sync::MutexGuard<'static, Option<State>>> {
 
 fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
-}
-
-fn save(st: &State) {
-    if !c::save_json(FILE, &st.map) {
-        c::log_info("could not write regions.json");
-    }
 }
 
 fn block_of(pos: (f64, f64, f64)) -> (i32, i32, i32) {
@@ -96,8 +91,8 @@ fn refused(st: &mut State, p: &Player, flag: &str, at: (i32, i32, i32)) -> bool 
 
 /// A flag at a place in any world (for events without a world).
 fn denied_anywhere(st: &State, flag: &str, at: (i32, i32, i32)) -> bool {
-    let worlds: Vec<String> = st.map.regions.iter().map(|r| r.world.clone()).collect();
-    worlds.iter().any(|w| st.map.say(flag, w, at.0, at.1, at.2, None) == Say::Deny)
+    let worlds: std::collections::BTreeSet<_> = st.map.regions.iter().map(|r| r.world.as_str()).collect();
+    worlds.into_iter().any(|w| st.map.say(flag, w, at.0, at.1, at.2, None) == Say::Deny)
 }
 
 type Data<E> = <E as FromIntoEvent>::Data;
@@ -111,7 +106,7 @@ macro_rules! guard {
                     return $e;
                 }
                 if let Some($st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
-                    if !$st.map.regions.is_empty() && $body {
+                    if $st.unavailable || (!$st.map.regions.is_empty() && $body) {
                         $e.cancelled = true;
                     }
                 }
@@ -289,6 +284,21 @@ impl EventHandler<PlayerMoveEvent> for OnMove {
 // ---- commands ----------------------------------------------------------------------
 
 fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) -> Vec<String> {
+    let verb = w.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+    if st.unavailable && !matches!(verb.as_str(), "reload" | "version") {
+        return vec![c::reload_error(st.cfg.thai(), FILE)];
+    }
+    let edit = matches!(verb.as_str(), "define" | "redefine" | "remove" | "flag" | "priority" | "addmember" | "addowner" | "removemember" | "removeowner");
+    let previous = edit.then(|| st.map.clone());
+    let lines = apply_command(st, sender, server, w);
+    if let Some(old) = previous && old != st.map && !c::save_json(FILE, &st.map) {
+        st.map = old;
+        return vec![c::save_error(st.cfg.thai())];
+    }
+    lines
+}
+
+fn apply_command(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) -> Vec<String> {
     let th = st.cfg.thai();
     let me = c::sender_player(sender);
     let who = c::sender_key(sender);
@@ -338,13 +348,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                     st.map.regions.push(r);
                 }
             }
-            save(st);
             vec![msg(th, &format!("&aพื้นที่ {id} พร้อมแล้ว ตั้ง flag ด้วย /rg flag {id} <flag> <ค่า>"), &format!("&aRegion {id} is set: give it flags with /rg flag {id} <flag> <value>"))]
         }
         Some("remove") => match w.get(1).and_then(|id| find(st, id)) {
             Some(at) => {
                 st.map.regions.remove(at);
-                save(st);
                 vec![msg(th, "&aลบแล้ว", "&aRemoved")]
             }
             None => vec![msg(th, "&cไม่มีพื้นที่นี้", "&cNo such region")],
@@ -380,11 +388,15 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         Some("priority") => {
             let (Some(at), Some(n)) = (w.get(1).and_then(|id| find(st, id)), w.get(2).and_then(|n| n.parse::<i32>().ok())) else { return usage() };
             st.map.regions[at].priority = n;
-            save(st);
             vec![msg(th, "&aตั้งลำดับแล้ว", "&aPriority set")]
         }
         Some("flag") => {
             let (Some(id), Some(flag)) = (w.get(1).map(|s| s.to_ascii_lowercase()), w.get(2).map(|s| s.to_ascii_lowercase())) else { return usage() };
+            if w.len() == 3 && (defs::SWITCHES.contains(&flag.as_str()) || defs::TEXTS.contains(&flag.as_str())) {
+                let Some(at) = find(st, &id) else { return vec![msg(th, "&cไม่มีพื้นที่นี้", "&cNo such region")] };
+                let value = st.map.regions[at].flags.get(&flag).map_or("unset", String::as_str);
+                return vec![format!("{P}&e{id} &f{flag} &7= &f{value}")];
+            }
             let value = w.iter().skip(3).cloned().collect::<Vec<_>>().join(" ");
             let value = match defs::flag_value(&flag, &value) {
                 Ok(v) => v,
@@ -402,7 +414,6 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                     st.map.regions[at].flags.remove(&flag);
                 }
             }
-            save(st);
             vec![msg(th, "&aตั้ง flag แล้ว", "&aFlag set")]
         }
         Some(verb @ ("addmember" | "removemember" | "addowner" | "removeowner")) => {
@@ -418,12 +429,24 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             } else {
                 list.remove(&key);
             }
-            save(st);
             vec![msg(th, "&aแก้รายชื่อแล้ว", "&aDone")]
         }
         Some("reload") => {
-            st.cfg = c::load_config::<Config>("config.toml").cleaned();
-            st.map = c::load_json(FILE).unwrap_or_default();
+            let cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
+            let map = match c::try_json::<Map>(FILE) {
+                Ok(Some(map)) if map.valid() => map,
+                Ok(Some(_)) => return vec![c::reload_error(th, FILE)],
+                Ok(None) if !st.unavailable && st.map.regions.is_empty() => Map::default(),
+                Ok(None) => return vec![c::reload_error(th, FILE)],
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            st.cfg = cfg;
+            st.map = map;
+            st.unavailable = false;
+            st.inside.clear();
             vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} พื้นที่", st.map.regions.len()), &format!("&aRead again: {} region(s)", st.map.regions.len()))]
         }
         Some("version") => vec![format!("Regions {VERSION}")],
@@ -470,9 +493,14 @@ impl Plugin for Regions {
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Make regions and set their flags".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:bypass"), description: "Build, use and go anywhere".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let cfg = c::load_config::<Config>("config.toml").cleaned();
-        let map: Map = c::load_json(FILE).unwrap_or_default();
+        let loaded = c::load_state::<Map>(FILE).ok().filter(Map::valid);
+        let unavailable = loaded.is_none();
+        if unavailable {
+            c::log_info("Region edits are paused. Check regions.json and run /rg reload.");
+        }
+        let map = loaded.unwrap_or_default();
         c::log_info(&format!("{} region(s)", map.regions.len()));
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, map, corners: HashMap::new(), inside: HashMap::new(), told: HashMap::new() });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, map, unavailable, corners: HashMap::new(), inside: HashMap::new(), told: HashMap::new() });
         let cmd = Command::new(&["rg".to_owned(), "region".to_owned(), NS.to_owned()], "Regions").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:admin"));
         let b = true;
@@ -510,6 +538,9 @@ impl Plugin for Regions {
         let num = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0).floor() as i32;
         let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
         let player = v.get("player").and_then(serde_json::Value::as_str).map(|p| p.replace('-', "").to_ascii_lowercase());
+        if st.unavailable {
+            return Ok(br#"{"ok":true,"say":"deny"}"#.to_vec());
+        }
         let say = st.map.say(&text("flag"), &text("world"), num("x"), num("y"), num("z"), player.as_deref());
         let word = match say {
             Say::Allow => "allow",

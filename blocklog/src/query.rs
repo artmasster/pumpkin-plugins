@@ -180,7 +180,7 @@ mod tests {
     use crate::store::testdir::TestDir;
 
     fn store(dir: &TestDir) -> Store {
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         for name in ["Alice", "Bob", "#fire"] {
             s.users.intern(name);
         }

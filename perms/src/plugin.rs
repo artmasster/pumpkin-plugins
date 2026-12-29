@@ -200,11 +200,12 @@ fn load_cfg() -> Config {
     c::load_config::<Config>("config.toml").cleaned()
 }
 
-fn flush(st: &mut State, names: bool) {
+fn flush(st: &mut State, names: bool) -> bool {
     let failed = store::flush(&mut st.data, &data_dir(), names);
     if failed > 0 {
         c::log_info(&format!("could not write {failed} file(s) under plugins/data/perms"));
     }
+    failed == 0
 }
 
 fn sync_hot_cfg(cfg: &Config) {
@@ -576,10 +577,22 @@ impl CommandHandler for Cmd {
             c::reply(&sender, line);
         }
         if out.sync {
-            flush(st, true);
-            st.cfg = load_cfg();
+            let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+            if !flush(st, true) {
+                c::reply(&sender, if th { "&cเขียนไฟล์สิทธิ์ไม่สำเร็จ ยังใช้ข้อมูลเดิมอยู่" } else { "&cCould not save permissions. Kept the current settings." });
+                return Ok(0);
+            }
+            let cfg = cfg.cleaned();
+            let store::Loaded { data, bad_files, bad_entries } = store::load(&dir, &cfg.default_group);
+            if !bad_files.is_empty() || !bad_entries.is_empty() {
+                c::reply(&sender, if th { "&cข้อมูลสิทธิ์ไม่ถูกต้อง ยังใช้ชุดเดิมอยู่" } else { "&cInvalid permissions. Kept the current settings." });
+                for line in cmd::sync_report(th, &st.data, &bad_files, &bad_entries).into_iter().skip(1) {
+                    c::reply(&sender, &line);
+                }
+                return Ok(0);
+            }
+            st.cfg = cfg;
             sync_hot_cfg(&st.cfg);
-            let store::Loaded { data, bad_files, bad_entries } = store::load(&dir, &st.cfg.default_group);
             st.data = data;
             flush(st, false);
             for line in cmd::sync_report(st.cfg.th(), &st.data, &bad_files, &bad_entries) {

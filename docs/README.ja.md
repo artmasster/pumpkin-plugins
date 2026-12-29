@@ -36,7 +36,7 @@ Paper や Spigot の `.jar` プラグインは Pumpkin では動きません。�
 
 ## ウェブサイト
 
-**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** では、プラグインをもっと手軽に探せます。これまで使っていた Paper プラグインの名前を入力すると対応するプラグインが見つかり、カテゴリーで絞り込めます。各プラグインの詳細、コマンド、`pumpkin.toml` の権限を確認して、個別に、または一式でダウンロードできます。ページは英語とタイ語に対応しています。
+**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** は英語とタイ語に対応しています。プラグイン名、以前使っていた Paper の `.jar` ファイル名、コマンドで検索できます。ブラウザーに選択を保存し、`pumpkin.toml` の権限をまとめてコピーできます。個別のリンクを共有したり、単体のファイルや一括 ZIP をダウンロードしたりすることもできます。
 
 ## プラグイン
 
@@ -111,6 +111,12 @@ LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジ�
 
 ネイティブの `pregen` は Pumpkin の特定の 1 リリースにリンクしています。使っている Pumpkin の tag 向けのビルドを使うか、`Cargo.toml` の tag を変えて自分でビルドしてください。WASM プラグインは新しい Pumpkin でも読み込めます。
 
+## 0.11.0 への更新
+
+`plugins/data/` と `pumpkin.toml` をバックアップしてから、使用中のプラグインのファイルを差し替えてください。Basics、Market、Jobs など、残高やアイテムを共有するプラグインのバージョンを合わせてください。`pumpkin.toml.example` から必要な権限だけを既存の設定ファイルにコピーします。
+
+TOML の再読み込みに失敗した場合は、現在の設定が維持されます。ファイルを修正してからもう一度読み込んでください。Login、Claims、Regions、Motd が保存データを読み込めないときは、該当ファイルを正常なバックアップから復元し、それぞれ `/auth reload`、`/claims reload`、`/rg reload`、`/maintenance reload` を実行します。ファイルを削除すると、アカウントや土地保護の情報が失われるおそれがあります。
+
 ## 知っておくこと
 
 - **引数の Tab 補完は無効です。** Pumpkin 0.2.2 では、コンソールが端末のとき WASM プラグインのコマンド補完がサーバーを落とすため、これらのプラグインは補完を登録していません。
@@ -119,8 +125,8 @@ LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジ�
 - **CustomItems。** アイテムは `plugins/data/customitems/items/*.toml` に書き、画像は `textures/` に、その他のパック用ファイルは `pack/` に置きます。`/customitems reload` で `pack.zip` が作られます。プラグインがその場所を知っていれば、プレイヤーはパックを受け取れます。ファイルを置いたリンクを `pack.url` に設定するか、`pack.port` と `pack.host` を設定してプラグイン自身に配信させます。レシピはプラグインの画面（`/craft`）で、ゲームのアイテムやほかのカスタムアイテムから作ります。Pumpkin 0.2.2 の作業台はレシピの結果の種類と数しか保持せず、カスタムアイテムを出せないためです。意図した見た目になるのは Java クライアントだけで、ブロックと家具はまだありません。
 - **Models。** Blockbench のプロジェクト（`.bbmodel`、画像はファイル内に保存）を `plugins/data/models/models/` に置き、`/models reload` を実行します。初回起動時にサンプルが書き出されるので、`/models place example` で試せます。キューブのグループはそれぞれ 1 つの item display になります。`idle`、`walk`、`hurt`、`death` という名前のアニメーションは自動で再生され、`h_...` という名前のグループは生き物の視線に合わせて向き、`tag_...` は名前を表示する位置、`hitbox` という名前のキューブはクリックできる部分です。ゲームのモデルファイルで表せない向きに回転したキューブは独立した部品になり、メッシュは使われません。プレイヤーは CustomItems と同じ方法（`pack.url`、または `pack.port` と `pack.host`）で、2 つ目のパックとして受け取ります。コマンドで生き物に付けたモデルは、その生き物がアンロードされるまで残ります。ほかのプラグインは JSON メッセージでモデルを要求できます（表は `models/src/plugin.rs` の `fn ipc` の上にあります）。動くボーン 1 本あたりサーバーの負荷は約 6 マイクロ秒で、`config.toml` の `update-interval`、`far-distance`、`max-updates-per-tick` で上限を決められます。
 - **Mobs。** mob は `plugins/data/mobs/mobs/*.toml` に書きます（初回起動時にサンプルが書き出されます）。元になるゲームの生き物、各種の数値、行動を置き換える `ai`、`hostile`、`equipment`、`drops`、Models プラグインの `model`、そして `on`（`spawn`、`hurt`、`death`、`timer <秒>`、`health <パーセント>`）と実行する `do` の一覧（`message`、`sound`、`particle`、`damage`、`heal`、`effect`、`summon`、`leap`、`ignite`、`teleport`、`animation`、`command`）を持つ `skills` です。`/mobs spawn <mob>` で 1 体出し、`/mobs spawner add <名前> <mob>` でプレイヤーが近くにいる間その場所に mob を保ちます。mob は `despawn-range` 内にプレイヤーがいる間だけ存在し、再起動では引き継がれません。スポナーは引き継がれます。Pumpkin 0.2.2 は誰が生き物を攻撃したかを伝えないため、ドロップは最後に攻撃されたときに mob の最も近くにいたプレイヤーのインベントリに直接入ります（`customitems:<id>` で CustomItems のアイテムを渡せます）。生き物本来のドロップはそのまま落ちます。
-- **ゲームプレイ系のプラグイン。** Npcs、Furniture、Crates、Pets、Jobs、Quests、Market、Graves、Rewards、Skills、Clans、VeinMiner、Regions、ChatGuard、Cosmetics、Crops は、初回起動時に説明付きの設定またはサンプルを `plugins/data/<id>/` に書き出します。お金は Basics を使います。Pumpkin 0.2.2 の制限：プラグインが送る会話画面はクライアントに届かないため、NPC の会話はボタン付きのチャットです。イベントが射手ではなく矢を示すため、弓での討伐は Jobs、Quests、Skills に数えられません。VeinMiner が追加で壊したブロックはイベントを出さないため、Jobs、Skills、BlockLog には見えず、幸運も数えません。プラグインはアイテムを地面に落とせないため、VeinMiner、Crops、各種報酬の品は直接インベントリに入ります。この 16 個はテスト用ボットとコンソールテストに合格していますが、実際のゲームクライアントではまだ遊ばれていません。
-- **一緒に入れるとプラグイン同士が連携します。** Basics のチャットは DiscordLink と BlockLog に届き、先に ChatGuard が確認します。Placeholders は Basics から残高を、Perms から prefix を、Clans からタグを読み、WorldTools の編集は BlockLog に記録されます。Jobs、Quests、Skills は同じ行動を数え、NPC はクエストを提示でき、Furniture、Crates、Cosmetics、Crops、Pets は CustomItems のアイテムと Models のモデルを使い、Furniture と VeinMiner は Claims の土地を尊重します。どのプラグインも、Login が通すまではプレイヤーに手を出しません。
+- **ゲームプレイ系のプラグイン。** Npcs、Furniture、Crates、Pets、Jobs、Quests、Market、Graves、Rewards、Skills、Clans、VeinMiner、Regions、ChatGuard、Cosmetics、Crops は、初回起動時に説明付きの設定またはサンプルを `plugins/data/<id>/` に書き出します。お金は Basics を使います。Pumpkin 0.2.2 の制限：プラグインが送る会話画面はクライアントに届かないため、NPC の会話はボタン付きのチャットです。イベントが射手ではなく矢を示すため、弓での討伐は Jobs、Quests、Skills に数えられません。VeinMiner が追加で壊したブロックはイベントを出さないため、Jobs、Skills、BlockLog には見えず、幸運も数えません。プラグインはアイテムを地面に落とせないため、VeinMiner、Crops、各種報酬の品は直接インベントリに入ります。
+- **一緒に入れるとプラグイン同士が連携します。** Basics のチャットは DiscordLink と BlockLog に届き、先に ChatGuard が確認します。Placeholders は Basics から残高を、Perms から prefix を、Clans からタグを読み、WorldTools の編集は BlockLog に記録されます。Jobs、Quests、Skills は同じ行動を数え、NPC はクエストを提示でき、Furniture、Crates、Cosmetics、Crops、Pets は CustomItems のアイテムと Models のモデルを使い、Furniture、Crops、VeinMiner はブロックを変更する前に Claims と Regions の権限を確認します。どのプラグインも、Login が通すまではプレイヤーに手を出しません。
 
 ## ビルド
 
@@ -143,9 +149,10 @@ Pumpkin のリリースは workspace の `Cargo.toml` で固定しています�
 | `scripts/particle-table.py` | 固定した Pumpkin tag の WIT ファイルから `common/src/particles.rs`（パーティクル名）を書き出します |
 | `tools/mcbot/` | テスト用の画面のない Minecraft 26.3 クライアント：参加して、コマンドと移動のスクリプトを実行し、サーバーから届いたものを表示します |
 | `scripts/console-smoke.py` | ホスティングのパネルと同じように、本物の端末になっている Pumpkin のコンソールにコマンドを打ち込みます |
-| `scripts/publish.sh` | MCSV が自社ホスティング用に実行するリリースの関門：テスト、リリースビルド、実際のサーバー本体での読み込み、コンソールテスト |
+| `scripts/publish.sh` | `--catalog-only` は公開プラグインのリリース検査を行います。`scripts/stage-build.py` が検査済みのファイルを配置してからマニフェストを切り替えます |
+| `scripts/package-release.py` | 公開用ファイルに権限の設定例とチェックサムを同梱します。`python3 scripts/test-release.py` でパッケージ作成と公開処理をローカルで確認できます |
 | `scripts/og-image.html`, `scripts/og-image.sh` | ページの共有画像（`site/og.jpg`）と PNG アイコンの元ファイルと描画スクリプト |
-| `site/` | pk-plugin.mcsv.me のページ：素の HTML、CSS、JavaScript で、ビルド工程はありません。`site/img/` のプラグインのイラストは MCSV のもので MIT ライセンスの対象外です。フォントは OFL の Playpen Sans Thai（`site/fonts/OFL.txt`） |
+| `site/` | pk-plugin.mcsv.me は HTML、CSS、JavaScript の静的サイトです。`site/img/` の画像は MCSV に帰属し、MIT ライセンスの対象外です。Playpen Sans Thai と Sarabun は OFL に従います（`site/fonts/license.txt`） |
 | `docs/` | この README のタイ語、簡体字中国語、日本語版と、その画像 |
 
 ## MCSV が開発しています

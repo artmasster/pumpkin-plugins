@@ -97,6 +97,10 @@ pub fn parse_pets(file: &str, text: &str, out: &mut Vec<Note>) -> Vec<Pet> {
             return Vec::new();
         }
     };
+    from_table(file, table, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, out: &mut Vec<Note>) -> Vec<Pet> {
     let mut list = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");
@@ -151,6 +155,26 @@ pub fn merge_pets(all: Vec<Pet>, out: &mut Vec<Note>) -> Vec<Pet> {
 pub struct Owner {
     pub out: Option<String>,
     pub names: BTreeMap<String, String>,
+}
+
+pub const PAGE: usize = 45;
+
+/// Keep the actual IDs shown. Changing permissions or sorting the files while
+/// a menu is open must not turn a click into a different choice.
+pub struct Page {
+    pub number: usize,
+    pub total: usize,
+    pub ids: Vec<String>,
+}
+
+impl Page {
+    pub fn from_ids<'a>(ids: impl Iterator<Item = &'a str>, page: usize) -> Page {
+        let ids: Vec<_> = ids.collect();
+        let total = ids.len().div_ceil(PAGE).max(1);
+        let number = page.min(total - 1);
+        let ids = ids.into_iter().skip(number * PAGE).take(PAGE).map(str::to_owned).collect();
+        Page { number, total, ids }
+    }
 }
 
 /// The keys a player holds, from the bits the game sends.
@@ -226,6 +250,18 @@ mod tests {
         let wolf = list.iter().find(|p| p.id == "wolf").unwrap();
         assert!(pig.rideable && !wolf.rideable);
         assert_eq!(wolf.kind, "wolf");
+    }
+
+    #[test]
+    fn menu_reaches_the_last_pet_and_clamps_after_a_reload() {
+        let ids: Vec<_> = (0..MAX_PETS).map(|i| format!("pet_{i}")).collect();
+        let page = |n| Page::from_ids(ids.iter().map(String::as_str), n);
+        assert_eq!(page(0).ids.len(), PAGE);
+        assert_eq!(page(1).ids[0], "pet_45");
+        assert_eq!(page(100).ids.last(), ids.last());
+        assert_eq!(page(6).total, 7);
+        let empty = Page::from_ids(std::iter::empty(), 4);
+        assert_eq!((empty.number, empty.total, empty.ids.len()), (0, 1, 0));
     }
 
     #[test]

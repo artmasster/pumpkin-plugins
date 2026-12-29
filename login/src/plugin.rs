@@ -43,6 +43,7 @@ struct Waiting {
 struct State {
     cfg: Config,
     accounts: Accounts,
+    accounts_offline: bool,
     /// Last-login details changed since the file was written.
     dirty: bool,
     waiting: HashMap<String, Waiting>,
@@ -86,9 +87,30 @@ fn load() -> Config {
     c::load_config::<Config>("config.toml").cleaned()
 }
 
+fn read_accounts(recovering: bool) -> Option<Accounts> {
+    match c::try_json::<Accounts>(ACCOUNTS) {
+        Ok(Some(map)) if map.iter().all(|(key, a)| !a.name.is_empty() && auth::key_of(&a.name) == *key && !a.hash.is_empty()) => Some(map),
+        Ok(None) if !recovering => Some(Accounts::new()),
+        _ => {
+            c::log_info("Account data unavailable. Check accounts.json and run /auth reload.");
+            None
+        }
+    }
+}
+
 fn save(st: &mut State) {
-    c::save_json(ACCOUNTS, &st.accounts);
+    if !st.accounts_offline && c::save_json(ACCOUNTS, &st.accounts) {
+        st.dirty = false;
+    }
+}
+
+fn update_account(st: &mut State, key: &str, next: Option<Account>) -> bool {
+    if st.accounts_offline || !auth::update_account(&mut st.accounts, key, next, |map| c::save_json(ACCOUNTS, map)) {
+        return false;
+    }
     st.dirty = false;
+    st.sessions.remove(key);
+    true
 }
 
 fn say(p: &Player, thai: bool, key: &'static str) {
@@ -188,6 +210,9 @@ fn on_command(st: &mut State, server: &Server, p: &Player, raw: &str) -> (bool, 
     let k = key(p);
     let name = p.get_name();
     let lower = auth::key_of(&name);
+    if st.accounts_offline {
+        return (true, After::Kick(name, t(th, "accounts-offline").to_owned()));
+    }
     let waiting = st.waiting.contains_key(&k);
     let confirm = st.cfg.confirm_password;
     match first.as_str() {
@@ -246,9 +271,11 @@ fn on_command(st: &mut State, server: &Server, p: &Player, raw: &str) -> (bool, 
             } else if let Err(why) = may_hash(st, &k) {
                 say(p, th, why);
             } else if let Some(hash) = new_hash(words[1]) {
-                st.accounts.insert(lower, account(&name, hash, &ip));
+                if !update_account(st, &lower, Some(account(&name, hash, &ip))) {
+                    say(p, th, "write-failed");
+                    return (true, After::Nothing);
+                }
                 pass(st, p);
-                save(st);
                 c::log_info(&format!("{name} registered"));
                 say(p, th, "registered");
             } else {
@@ -270,9 +297,11 @@ fn on_command(st: &mut State, server: &Server, p: &Player, raw: &str) -> (bool, 
             } else if !st.accounts.get(&lower).is_some_and(|a| auth::verify_password(words[1], &a.hash)) {
                 st.guard.fail(&auth::guard_key(&auth::ip_of(&p.get_ip()), &lower), c::now_secs(), st.cfg.max_tries * 2, st.cfg.lock_minutes * 60);
                 say(p, th, "wrong-old");
-            } else if let (Some(hash), Some(acc)) = (new_hash(words[2]), st.accounts.get_mut(&lower)) {
-                acc.hash = hash;
-                save(st);
+            } else if let (Some(hash), Some(acc)) = (new_hash(words[2]), st.accounts.get(&lower).cloned()) {
+                if !update_account(st, &lower, Some(Account { hash, ..acc })) {
+                    say(p, th, "write-failed");
+                    return (true, After::Nothing);
+                }
                 c::log_info(&format!("{name} changed their password"));
                 say(p, th, "changed");
             } else {
@@ -305,9 +334,10 @@ fn on_command(st: &mut State, server: &Server, p: &Player, raw: &str) -> (bool, 
                 st.guard.fail(&auth::guard_key(&auth::ip_of(&p.get_ip()), &lower), c::now_secs(), st.cfg.max_tries * 2, st.cfg.lock_minutes * 60);
                 say(p, th, "wrong-old");
             } else {
-                st.accounts.remove(&lower);
-                st.sessions.remove(&lower);
-                save(st);
+                if !update_account(st, &lower, None) {
+                    say(p, th, "write-failed");
+                    return (true, After::Nothing);
+                }
                 c::log_info(&format!("{name} removed their account"));
                 say(p, th, "unregistered");
                 if st.cfg.force_register {
@@ -348,10 +378,22 @@ fn admin(st: &mut State, server: &Server, w: &[&str]) -> (String, After) {
     let name = w.get(1).copied().unwrap_or("");
     let lower = auth::key_of(name);
     let sub = w.first().map(|s| s.to_lowercase()).unwrap_or_default();
+    if st.accounts_offline && !matches!(sub.as_str(), "reload" | "version") {
+        return (t(th, "repair").to_owned(), After::Nothing);
+    }
     let line = match sub.as_str() {
         "version" => format!("&fLogin {VERSION}"),
         "reload" => {
-            st.cfg = load();
+            let cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return (e, After::Nothing),
+            };
+            if st.accounts_offline {
+                let Some(restored) = read_accounts(true) else { return (t(th, "repair").to_owned(), After::Nothing) };
+                st.accounts = restored;
+                st.accounts_offline = false;
+            }
+            st.cfg = cfg;
             t(st.cfg.thai(), "a-reloaded").to_owned()
         }
         "status" => t(th, "a-status")
@@ -389,25 +431,24 @@ fn admin(st: &mut State, server: &Server, w: &[&str]) -> (String, After) {
             } else if let Some(why) = auth::password_problem(password, name, st.cfg.min_password) {
                 t(th, why).replace("{min}", &st.cfg.min_password.to_string())
             } else if let Some(hash) = new_hash(password) {
-                let done = if let Some(acc) = st.accounts.get_mut(&lower) {
-                    acc.hash = hash;
-                    "a-set"
+                let (done, next) = if let Some(acc) = st.accounts.get(&lower).cloned() {
+                    ("a-set", Account { hash, ..acc })
                 } else {
-                    st.accounts.insert(lower.clone(), account(name, hash, ""));
-                    "a-created"
+                    ("a-created", account(name, hash, ""))
                 };
-                // Whoever holds the old password must not ride an old session
-                st.sessions.remove(&lower);
-                save(st);
+                if !update_account(st, &lower, Some(next)) {
+                    return (t(th, "write-failed").to_owned(), After::Nothing);
+                }
                 t(th, done).replace("{name}", name)
             } else {
                 t(th, "failed").to_owned()
             }
         }
-        "unregister" => match st.accounts.remove(&lower) {
+        "unregister" => match st.accounts.get(&lower).cloned() {
             Some(a) => {
-                st.sessions.remove(&lower);
-                save(st);
+                if !update_account(st, &lower, None) {
+                    return (t(th, "write-failed").to_owned(), After::Nothing);
+                }
                 let line = t(th, "a-removed").replace("{name}", &a.name);
                 // An online owner has to come back and register again
                 if st.cfg.force_register && server.get_player_by_name(&a.name).is_some() {
@@ -435,16 +476,21 @@ fn admin(st: &mut State, server: &Server, w: &[&str]) -> (String, After) {
             match std::fs::metadata(&path).ok().filter(|m| m.is_file() && m.len() <= 32 * 1024 * 1024).and_then(|_| std::fs::read_to_string(&path).ok()) {
                 Some(text) => {
                     let (found, skipped) = auth::parse_import(&text);
+                    let mut next = st.accounts.clone();
                     let mut added = 0;
                     for (account_name, hash) in found {
                         let k = auth::key_of(&account_name);
-                        if !st.accounts.contains_key(&k) {
-                            st.accounts.insert(k, account(&account_name, hash, ""));
+                        if let std::collections::btree_map::Entry::Vacant(entry) = next.entry(k) {
+                            entry.insert(account(&account_name, hash, ""));
                             added += 1;
                         }
                     }
                     if added > 0 {
-                        save(st);
+                        if !c::save_json(ACCOUNTS, &next) {
+                            return (t(th, "write-failed").to_owned(), After::Nothing);
+                        }
+                        st.accounts = next;
+                        st.dirty = false;
                     }
                     t(th, "a-imported").replace("{n}", &added.to_string()).replace("{skipped}", &skipped.to_string())
                 }
@@ -454,13 +500,19 @@ fn admin(st: &mut State, server: &Server, w: &[&str]) -> (String, After) {
         "unlock" if !name.is_empty() => t(th, "a-unlocked").replace("{n}", &st.guard.unlock(&lower).to_string()),
         "purge" => match name.parse::<u64>() {
             Ok(days) if days >= 30 => {
-                let cut = c::now_secs().saturating_sub(days * 86_400);
+                let cut = c::now_secs().saturating_sub(days.saturating_mul(86_400));
                 let online: HashSet<String> = server.get_all_players().iter().map(|p| auth::key_of(&p.get_name())).collect();
                 let before = st.accounts.len();
-                st.accounts.retain(|k, a| online.contains(k) || a.last_login.max(a.reg_at) >= cut);
-                let gone = before - st.accounts.len();
+                let mut next = st.accounts.clone();
+                next.retain(|k, a| online.contains(k) || a.last_login.max(a.reg_at) >= cut);
+                let gone = before - next.len();
                 if gone > 0 {
-                    save(st);
+                    if !c::save_json(ACCOUNTS, &next) {
+                        return (t(th, "write-failed").to_owned(), After::Nothing);
+                    }
+                    st.sessions.retain(|k, _| next.contains_key(k));
+                    st.accounts = next;
+                    st.dirty = false;
                 }
                 t(th, "a-purged").replace("{days}", &days.to_string()).replace("{n}", &gone.to_string())
             }
@@ -526,7 +578,9 @@ impl EventHandler<PlayerLoginEvent> for OnLogin {
         let name = e.player.get_name();
         let lower = auth::key_of(&name);
         let ip = auth::ip_of(&e.player.get_ip());
-        let refuse = if let Some(left) = st.guard.locked(&auth::guard_key(&ip, &lower), c::now_secs()) {
+        let refuse = if st.accounts_offline {
+            Some(t(th, "accounts-offline").to_owned())
+        } else if let Some(left) = st.guard.locked(&auth::guard_key(&ip, &lower), c::now_secs()) {
             Some(t(th, "kick-locked").replace("{mins}", &left.div_ceil(60).to_string()))
         } else if st.cfg.strict_names && e.player.as_java().is_some() && !auth::valid_name(&name) {
             Some(t(th, "kick-name").to_owned())
@@ -729,11 +783,16 @@ impl Plugin for Login {
             return Ok(());
         }
         let cfg = load();
-        let accounts: Accounts = c::load_json(ACCOUNTS).unwrap_or_default();
-        c::log_info(&format!("{} accounts", accounts.len()));
+        let loaded = read_accounts(false);
+        let accounts_offline = loaded.is_none();
+        let accounts = loaded.unwrap_or_default();
+        if !accounts_offline {
+            c::log_info(&format!("{} accounts", accounts.len()));
+        }
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
             cfg,
             accounts,
+            accounts_offline,
             dirty: false,
             waiting: HashMap::new(),
             passed: HashSet::new(),

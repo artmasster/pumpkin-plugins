@@ -1502,12 +1502,19 @@ fn log_entry(d: &Data, a: &Actor, now: u64, words: &[String]) -> Option<LogEntry
 
 /// Run one `/lp …` line. Changed files are written before this returns.
 pub fn run(d: &mut Data, a: &Actor, e: &Env, words: &[String]) -> Outcome {
+    // Do not attribute a retry left by an earlier command to this actor.
+    let groups = std::mem::take(&mut d.dirty_groups);
+    let users = std::mem::take(&mut d.dirty_users);
+    let tracks = std::mem::take(&mut d.dirty_tracks);
     let mut run = Run { d, a, e, out: Outcome::default(), note: None };
     if let Err(line) = run.top(words) {
         run.out.lines.push(line);
     }
     let Run { d, mut out, note, .. } = run;
     out.changed = !d.dirty_groups.is_empty() || !d.dirty_users.is_empty() || d.dirty_tracks;
+    d.dirty_groups.extend(groups);
+    d.dirty_users.extend(users);
+    d.dirty_tracks |= tracks;
     if out.changed {
         let failed = store::flush(d, e.dir, false);
         if failed > 0 {

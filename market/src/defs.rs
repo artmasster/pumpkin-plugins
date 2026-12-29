@@ -148,6 +148,9 @@ pub struct Book {
     pub boxes: BTreeMap<String, Vec<Boxed>>,
     /// Money Basics did not take yet, by player key and name.
     pub owed: BTreeMap<String, (String, f64)>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub receipts: BTreeMap<String, u64>,
+    pub payment_no: u64,
     /// Sold in all.
     pub sales: u64,
 }
@@ -176,6 +179,42 @@ pub fn may_list(cfg: &Config, book: &Book, seller: &str, item: Option<&str>, pri
 }
 
 impl Book {
+    /// Validate listing identities before mapping a click to a saved item.
+    pub fn restore(&mut self) -> bool {
+        let mut ids = std::collections::BTreeSet::new();
+        for l in &self.listings {
+            if l.id == 0 || !ids.insert(l.id) || l.count == 0 || l.seller.is_empty() || listing_price(l.price).is_none() {
+                return false;
+            }
+            self.next_id = self.next_id.max(l.id);
+        }
+        self.payment_no = self.payment_no.max(self.receipts.values().copied().max().unwrap_or_default());
+        self.next_id < u64::MAX && self.owed.values().all(|(_, n)| n.is_finite() && *n > 0.0)
+    }
+
+    /// Record the buyer's item and seller's debt in the same checkpoint.
+    /// A full inventory or a delayed economy plugin can then be retried.
+    pub fn purchase(&self, id: u64, buyer: &str, now: u64, payout: f64) -> Option<Self> {
+        let l = self.listings.iter().find(|l| l.id == id)?;
+        if l.ends <= now || l.seller == buyer || !payout.is_finite() || payout <= 0.0 || payout > l.price {
+            return None;
+        }
+        let mut next = self.clone();
+        let l = next.take(id)?;
+        next.boxes.entry(buyer.to_owned()).or_default().push(Boxed { item: l.item, count: l.count });
+        next.owe(&l.seller, &l.seller_name, payout);
+        next.sales = next.sales.checked_add(1)?;
+        Some(next)
+    }
+
+    pub fn remove_boxed(&mut self, buyer: &str, index: usize) -> Option<Boxed> {
+        let items = self.boxes.get_mut(buyer)?;
+        if index >= items.len() { return None; }
+        let taken = items.remove(index);
+        if items.is_empty() { self.boxes.remove(buyer); }
+        Some(taken)
+    }
+
     pub fn add(&mut self, cfg: &Config, seller: &str, seller_name: &str, item: String, count: u8, price: f64, now: u64) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
@@ -203,10 +242,12 @@ impl Book {
     pub fn page(&self, page: usize, per: usize) -> Vec<&Listing> {
         let mut all: Vec<&Listing> = self.listings.iter().collect();
         all.sort_by(|a, b| b.listed.cmp(&a.listed).then(b.id.cmp(&a.id)));
-        all.into_iter().skip(page * per).take(per).collect()
+        all.into_iter().skip(page.saturating_mul(per)).take(per).collect()
     }
 
     pub fn owe(&mut self, key: &str, name: &str, amount: f64) {
+        self.payment_no = self.payment_no.wrapping_add(1);
+        self.receipts.insert(key.to_owned(), self.payment_no);
         let entry = self.owed.entry(key.to_owned()).or_insert_with(|| (name.to_owned(), 0.0));
         entry.1 = round2(entry.1 + amount);
     }
@@ -260,6 +301,28 @@ mod tests {
         book.owe("k", "Al", 1.25);
         book.owe("k", "Al", 2.0);
         assert_eq!(book.owed["k"], ("Al".to_owned(), 3.25));
+    }
+
+    #[test]
+    fn purchase_is_staged_and_recoverable_from_the_same_checkpoint() {
+        let cfg = Config::default();
+        let mut b = Book::default();
+        let id = b.add(&cfg, "seller", "S", "diamond".into(), 3, 12.0, 0);
+        assert!(b.purchase(id, "seller", 1, 11.4).is_none());
+        assert!(b.purchase(id, "buyer", b.listings[0].ends, 11.4).is_none());
+        let next = b.purchase(id, "buyer", 1, 11.4).unwrap();
+        assert_eq!(b.listings.len(), 1);
+        assert!(b.owed.is_empty() && b.boxes.is_empty());
+        let mut restored: Book = serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
+        assert!(restored.restore());
+        assert!(restored.purchase(id, "buyer", 1, 11.4).is_none());
+        assert_eq!(restored.owed["seller"].1, 11.4);
+        assert_eq!(next.receipts, restored.receipts);
+        assert_eq!(restored.remove_boxed("buyer", 0).unwrap().count, 3);
+        assert!(restored.remove_boxed("buyer", 0).is_none());
+        assert!(restored.boxes.is_empty());
+        b.listings.push(b.listings[0].clone());
+        assert!(!b.restore());
     }
 
     #[test]

@@ -161,7 +161,7 @@ fn send_pack(st: &mut State, p: &Player, pack: &Pack) -> bool {
 
 /// Give a player the packs of the world they are in and take away the ones that belong elsewhere.
 /// `again` = send also the ones they already have (`/rp`, a pack that changed).
-fn sync(st: &mut State, p: &Player, again: bool) {
+fn sync(st: &mut State, p: &Player, again: bool, previous: Option<&Config>) {
     let name = p.get_name().to_ascii_lowercase();
     let world = cfg::world_name(&p.get_world().get_dimension());
     let wanted: Vec<Pack> = st.cfg.packs_for(&world).into_iter().cloned().collect();
@@ -176,7 +176,7 @@ fn sync(st: &mut State, p: &Player, again: bool) {
     for pack in &wanted {
         let old = st.players.get(&name).and_then(|s| s.packs.get(&pack.name)).copied();
         match old {
-            Some(o) if !again => {
+            Some(o) if !again && previous.is_none_or(|cfg| st.cfg.unchanged(pack, cfg)) => {
                 packs.insert(pack.name.clone(), o);
             }
             _ => {
@@ -222,7 +222,8 @@ fn on_tick(server: Server) {
                     let mut again = 0;
                     if changed {
                         // The file is new: everyone who has the pack gets it again (the client swaps it in)
-                        if let Some(pack) = st.cfg.packs.iter().find(|p| p.name == job.pack && p.url == job.url).cloned() {
+                        let packs: Vec<_> = st.cfg.packs.iter().filter(|p| p.enabled && p.sha1.is_empty() && p.url == job.url).cloned().collect();
+                        for pack in packs {
                             for p in server.get_all_players() {
                                 let name = p.get_name().to_ascii_lowercase();
                                 if st.players.get(&name).is_some_and(|s| s.packs.contains_key(&pack.name)) && send_pack(st, &p, &pack) {
@@ -274,7 +275,7 @@ fn on_tick(server: Server) {
         let first = seen.due.is_some_and(|due| tick >= due);
         let moved = seen.due.is_none() && seen.world != world && on_join;
         if first || moved {
-            sync(st, p, false);
+            sync(st, p, false, None);
         }
         let timeout = st.cfg.answer_timeout_seconds * 20;
         if timeout > 0 && st.cfg.kick_on_refuse {
@@ -298,9 +299,11 @@ impl EventHandler<PlayerResourcePackStatusEvent> for OnStatus {
         let Some(pack) = st.cfg.packs.iter().find(|p| cfg::id_text(cfg::pack_id(&p.name)).eq_ignore_ascii_case(&e.pack_id)).cloned() else { return e };
         let answer = cfg::answer(&e.status);
         let name = e.player.get_name().to_ascii_lowercase();
-        if let Some(entry) = st.players.get_mut(&name).and_then(|s| s.packs.get_mut(&pack.name)) {
-            entry.0 = answer;
-        }
+        // Ignore late or duplicate responses after /rp remove, a world change or a terminal reply.
+        let Some(entry) = st.players.get_mut(&name).and_then(|s| s.packs.get_mut(&pack.name)) else { return e };
+        if !matches!(entry.0, Answer::Other | Answer::Accepted | Answer::Downloaded)
+            || matches!(answer, Answer::Other | Answer::Discarded) { return e; }
+        entry.0 = answer;
         if answer.refused() {
             if st.cfg.forced(&pack) {
                 if st.cfg.kick_on_refuse {
@@ -397,7 +400,7 @@ impl CommandHandler for Cmd {
                     reply(msg(th, &format!("&eรออีก {wait} วินาที"), &format!("&eWait {wait} more seconds")));
                     return Ok(0);
                 }
-                sync(st, p, true);
+                sync(st, p, true, None);
                 let count = st.players.get_mut(&name).map_or(0, |s| {
                     s.cooldown = now + RELOAD_COOLDOWN;
                     s.packs.len()
@@ -440,15 +443,28 @@ impl CommandHandler for Cmd {
                 }
             }
             "reload" => {
-                let (cfg, problems) = load();
-                st.cfg = cfg;
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                let (cfg, problems) = cfg.cleaned();
+                if let Some(error) = problems.first() {
+                    reply(c::reload_error(th, error));
+                    return Ok(0);
+                }
+                let previous = std::mem::replace(&mut st.cfg, cfg);
                 st.problems = problems;
+                st.jobs.retain(|job| st.cfg.packs.iter().any(|pack| pack.enabled && pack.url == job.url));
+                let count = st.hashes.len();
+                st.hashes.retain(|url, _| st.cfg.packs.iter().any(|pack| pack.url == *url));
+                if st.hashes.len() != count { save_hashes(st); }
                 let th = st.cfg.language != "en";
                 start_due_hashes(st);
                 // Everyone gets what the new settings say (packs that are gone are taken away)
                 for p in server.get_all_players() {
-                    if st.players.contains_key(&p.get_name().to_ascii_lowercase()) {
-                        sync(st, &p, false);
+                    let name = p.get_name().to_ascii_lowercase();
+                    if let Some(seen) = st.players.get_mut(&name) {
+                        if !st.cfg.send_on_join { seen.due = None; }
+                        if !seen.packs.is_empty() || (st.cfg.send_on_join && seen.due.is_none()) {
+                            sync(st, &p, false, Some(&previous));
+                        }
                     }
                 }
                 reply(msg(th, &format!("&aโหลดไฟล์ตั้งค่าใหม่แล้ว: pack {} ชุด{}", st.cfg.packs.iter().filter(|p| p.enabled).count(), if st.problems.is_empty() { String::new() } else { format!(" &c(มีปัญหา {} จุด ดู /rp list)", st.problems.len()) }), &format!("&aConfiguration reloaded: {} pack(s){}", st.cfg.packs.iter().filter(|p| p.enabled).count(), if st.problems.is_empty() { String::new() } else { format!(" &c({} problem(s), see /rp list)", st.problems.len()) })));
@@ -487,7 +503,7 @@ impl CommandHandler for Cmd {
                         }
                         None => {
                             if p.as_java().is_some() {
-                                sync(st, p, true);
+                                sync(st, p, true, None);
                                 count += 1;
                             }
                         }
@@ -550,7 +566,8 @@ impl Plugin for ResourcePack {
         for problem in &problems {
             c::log_info(problem);
         }
-        let hashes: HashMap<String, Hash> = c::load_json("hashes.json").unwrap_or_default();
+        let mut hashes: HashMap<String, Hash> = c::load_json("hashes.json").unwrap_or_default();
+        hashes.retain(|url, hash| cfg::valid_sha1(&hash.sha1) && cfg.packs.iter().any(|pack| pack.url == *url));
         let mut st = State { cfg, problems, tick: 0, hashes, jobs: Vec::new(), players: HashMap::new(), sent: 0 };
         start_due_hashes(&mut st);
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(st);

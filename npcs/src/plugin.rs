@@ -65,7 +65,6 @@ enum After {
 struct State {
     cfg: Config,
     list: Vec<Npc>,
-    notes: Vec<(String, String)>,
     lives: HashMap<String, Live>,
     /// Which NPC an entity is.
     by_entity: HashMap<i32, String>,
@@ -97,18 +96,20 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Vec<Npc>, Vec<(String, String)>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
-    let mut notes = Vec::new();
-    let raw: Vec<Npc> = match std::fs::read_to_string(c::data_path(FILE)) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            notes.push((format!("{FILE} อ่านไม่ได้: {e}"), format!("{FILE} cannot be read: {e}")));
-            Vec::new()
-        }),
-        Err(_) => Vec::new(),
+fn load(existing: bool) -> Result<(Config, Vec<Npc>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
+    let raw: Vec<Npc> = match c::try_json(FILE)? {
+        Some(list) => list,
+        None if existing => return Err(FILE.to_string()),
+        None => Vec::new(),
     };
+    let mut notes = Vec::new();
     let list = defs::read_npcs(raw, &mut notes);
-    (cfg, list, notes)
+    // Do not replace a live set with a partial list that an edit would persist.
+    if let Some((th, en)) = notes.first() {
+        return Err(format!("{FILE} ({})", if cfg.thai() { th } else { en }));
+    }
+    Ok((cfg, list))
 }
 
 fn save(st: &State) -> bool {
@@ -175,6 +176,12 @@ fn hide(st: &mut State, id: &str) {
         let _ = c::ipc("models", &serde_json::json!({ "kind": "remove", "id": m }));
     }
     live.entity.remove();
+}
+
+/// A button belongs to the version of the dialog that was displayed.
+fn invalidate(st: &mut State, id: &str) {
+    st.shown.retain(|_, (npc, _)| npc != id);
+    st.acts.retain(|a| match a { Act::Button { npc, .. } | Act::Click { npc, .. } => npc != id });
 }
 
 fn hide_all(st: &mut State) {
@@ -375,6 +382,12 @@ fn on_tick(server: Server) {
         let Some(st) = guard.as_mut() else { return };
         st.tick += 1;
         let tick = st.tick;
+        if tick.is_multiple_of(200) {
+            st.clicks.retain(|_, at| tick.saturating_sub(*at) < CLICK_TICKS);
+            st.shown.retain(|_, (_, at)| tick.saturating_sub(*at) < DIALOG_TICKS);
+            let max = st.list.iter().map(|n| (n.cooldown * 20.0) as u64).max().unwrap_or(0);
+            st.used.retain(|_, at| tick.saturating_sub(*at) < max);
+        }
         if tick == 20 {
             st.models = c::ipc("models", &serde_json::json!({ "kind": "models" }))
                 .and_then(|a| Some(a.get("models")?.as_array()?.iter().filter_map(|m| m.get("name")?.as_str().map(str::to_owned)).collect()));
@@ -506,13 +519,16 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             return out;
         }
         Some("reload") => {
-            let (cfg, list, notes) = load();
+            let (cfg, list) = match load(!st.list.is_empty()) {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             hide_all(st);
-            (st.cfg, st.list, st.notes) = (cfg, list, notes);
-            let th = st.cfg.thai();
-            let mut out = vec![msg(th, &format!("&aอ่านใหม่แล้ว: NPC {} ตัว", st.list.len()), &format!("&aRead again: {} NPC(s)", st.list.len()))];
-            out.extend(st.notes.iter().take(20).map(|(t, e)| format!("&6! &7{}", if th { t } else { e })));
-            return out;
+            st.shown.clear();
+            st.acts.clear();
+            st.selected.retain(|_, id| list.iter().any(|npc| &npc.id == id));
+            (st.cfg, st.list) = (cfg, list);
+            return vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: NPC {} ตัว", st.list.len()), &format!("&aRead again: {} NPC(s)", st.list.len()))];
         }
         Some("create") => {
             let Some(p) = &me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cIn game only")] };
@@ -531,8 +547,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             }
             let at = p.get_position();
             st.list.push(Npc { id: id.clone(), name: id.clone(), kind, world: p.get_world().get_dimension(), x: at.0, y: at.1, z: at.2, yaw: p.get_yaw(), ..Npc::default() });
+            if !save(st) {
+                st.list.pop();
+                return vec![c::save_error(th)];
+            }
             st.selected.insert(who, id.clone());
-            save(st);
             return vec![msg(th, &format!("&aสร้าง {id} แล้ว (เลือกไว้ให้แล้ว)"), &format!("&aMade {id} (it is selected)"))];
         }
         Some("select") => {
@@ -561,6 +580,7 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         return vec![msg(th, "&cยังไม่ได้เลือก NPC: /npc select <ชื่อ> หรือ /npc select near", "&cNo NPC selected: /npc select <id> or /npc select near")];
     };
     let Some(at) = st.list.iter().position(|n| n.id == id) else { return Vec::new() };
+    let before = st.list[at].clone();
     let mut redraw = true;
     let out: Vec<String> = match word.as_deref() {
         Some("info") => {
@@ -572,10 +592,14 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("remove") => {
-            hide(st, &id);
             st.list.remove(at);
-            st.selected.remove(&who);
-            save(st);
+            if !save(st) {
+                st.list.insert(at, before);
+                return vec![c::save_error(th)];
+            }
+            hide(st, &id);
+            st.selected.retain(|_, selected| *selected != id);
+            invalidate(st, &id);
             return vec![msg(th, &format!("&aลบ {id} แล้ว"), &format!("&aRemoved {id}"))];
         }
         Some("tphere") => {
@@ -642,9 +666,10 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             None => help(th),
         },
         Some("permission") => {
-            let node = w.get(1).cloned().unwrap_or_default();
-            st.list[at].permission = (!node.eq_ignore_ascii_case("none") && !node.is_empty()).then_some(node);
-            let _ = defs::clean(&mut st.list[at]);
+            let Some(node) = w.get(1).filter(|v| w.len() == 2 && defs::valid_permission(v)) else {
+                return vec![msg(th, "&cใช้ /npc permission <สิทธิ์|none>", "&cUse /npc permission <node|none>")];
+            };
+            st.list[at].permission = (!node.eq_ignore_ascii_case("none")).then(|| node.clone());
             vec![msg(th, "&aตั้งค่าแล้ว", "&aDone")]
         }
         Some("action") => {
@@ -677,8 +702,9 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         }
         Some("dialog") => {
             redraw = false;
-            let d = st.list[at].dialog.get_or_insert_with(DialogDef::default);
-            match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+            let mut draft = st.list[at].dialog.clone().unwrap_or_default();
+            let d = &mut draft;
+            let result = match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("title") => {
                     d.title = rest(w, 2).chars().take(120).collect();
                     vec![msg(th, "&aตั้งหัวข้อแล้ว", "&aTitle set")]
@@ -696,16 +722,23 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 },
                 Some("line" | "button") => vec![msg(th, "&cเต็มแล้ว", "&cFull")],
                 Some("clear") => {
-                    st.list[at].dialog = None;
+                    draft = DialogDef::default();
                     vec![msg(th, "&aล้าง dialog แล้ว", "&aDialog cleared")]
                 }
                 _ => describe(&st.list[at], th),
+            };
+            if draft != DialogDef::default() || w.get(1).is_some_and(|s| s.eq_ignore_ascii_case("clear")) {
+                st.list[at].dialog = (draft != DialogDef::default()).then_some(draft);
             }
+            result
         }
         Some("path") => match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("add") => {
                 let Some(p) = &me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cIn game only")] };
                 let npc = &mut st.list[at];
+                if p.get_world().get_dimension() != npc.world {
+                    return vec![msg(th, "&cต้องอยู่ในโลกเดียวกับ NPC", "&cStand in the same world as the NPC")];
+                }
                 if npc.path.len() >= defs::MAX_PATH {
                     vec![msg(th, "&cจุดเต็มแล้ว", "&cToo many points")]
                 } else {
@@ -730,6 +763,9 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             let Some(p) = &me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cIn game only")] };
             let Some(slot) = w.get(1).map(|s| s.to_ascii_lowercase()).filter(|s| defs::SLOTS.contains(&s.as_str())) else { return help(th) };
             match p.get_inventory().get_item_in_hand(Hand::Right).and_then(|s| c::item_text(&s, 4000)) {
+                Some(text) if c::items::decode(&text).lossy => {
+                    return vec![msg(th, "&cข้อมูลไอเท็มใหญ่เกินไป", "&cItem data is too large")];
+                }
                 Some(text) => {
                     st.list[at].equipment.insert(slot, text);
                 }
@@ -744,7 +780,12 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             help(th)
         }
     };
-    save(st);
+    if st.list[at] == before { return out; }
+    if !save(st) {
+        st.list[at] = before;
+        return vec![c::save_error(th)];
+    }
+    invalidate(st, &id);
     if redraw {
         // Made again with what changed, next time players are looked for
         hide(st, &id);
@@ -806,12 +847,11 @@ impl Plugin for Npcs {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Make and change NPCs".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        c::log_info(&format!("{} NPC(s){}", list.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/npc reload)", notes.len()) }));
+        let (cfg, list) = load(false)?;
+        c::log_info(&format!("{} NPC(s)", list.len()));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
             cfg,
             list,
-            notes,
             lives: HashMap::new(),
             by_entity: HashMap::new(),
             by_model: HashMap::new(),

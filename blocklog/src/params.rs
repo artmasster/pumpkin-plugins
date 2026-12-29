@@ -197,6 +197,8 @@ pub fn parse(words: &[String]) -> Result<Params, ParamError> {
         }
         match key.to_ascii_lowercase().as_str() {
             "u" | "user" | "users" => extend(&mut p.users, names(value)?)?,
+            "t" | "time" if p.time.is_some() => return Err(ParamError::Time(crate::record::clean(value, 32))),
+            "r" | "radius" if p.radius.is_some() => return Err(ParamError::Radius(crate::record::clean(value, 32))),
             "t" | "time" => p.time = Some(timefmt::parse_time(value).ok_or_else(|| ParamError::Time(crate::record::clean(value, 32)))?),
             "r" | "radius" => p.radius = Some(parse_radius(value).ok_or_else(|| ParamError::Radius(crate::record::clean(value, 32)))?),
             "a" | "action" | "actions" => {
@@ -215,6 +217,19 @@ pub fn parse(words: &[String]) -> Result<Params, ParamError> {
         }
     }
     Ok(p)
+}
+
+/// Purge only accepts one unambiguous age. Never silently discard a user,
+/// action, range, page or #count and then delete every matching day.
+pub fn purge_age(words: &[String]) -> Option<u64> {
+    let (key, value) = words.first()?.split_once(':')?;
+    if !matches!(key.to_ascii_lowercase().as_str(), "t" | "time") { return None; }
+    let age = match (value, words.len()) {
+        ("", 2) => words[1].as_str(),
+        (v, 1) => v,
+        _ => return None,
+    };
+    timefmt::parse_duration(age)
 }
 
 /// Commands whose arguments are passwords: only the command name is kept.
@@ -303,6 +318,17 @@ mod tests {
         assert!(!ActionSet::default_lookup().has(Action::Click));
         assert!(ActionSet::default_lookup().has(Action::Kill) && !ActionSet::default_lookup().has(Action::Chat));
         assert!(ActionSet::of(&[Action::Chat]).any_text() && !ActionSet::of(&[Action::Chat]).any_block());
+    }
+
+    #[test]
+    fn destructive_commands_never_ignore_extra_filters() {
+        assert_eq!(purge_age(&w("t:30d")), Some(30 * 86400));
+        assert_eq!(purge_age(&w("Time: 24h")), Some(86400));
+        for v in ["t:7d u:Sam", "t:30d-1h", "t:60d #count", "t:30d 1", "t:30d t:2d", "t:30d r:10", "t:"] {
+            assert_eq!(purge_age(&w(v)), None, "{v}");
+        }
+        assert!(parse(&w("r:20 radius:#global")).is_err());
+        assert!(parse(&w("t:1h time:30d")).is_err());
     }
 
     #[test]

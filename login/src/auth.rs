@@ -103,6 +103,24 @@ pub struct Account {
 /// Accounts by lowercase name (sorted, so the file on disk is stable).
 pub type Accounts = BTreeMap<String, Account>;
 
+/// A command only succeeds after the account change reaches disk. Revert
+/// only that account if the save failed, keeping pending login timestamps.
+pub fn update_account(accounts: &mut Accounts, key: &str, next: Option<Account>, persist: impl FnOnce(&Accounts) -> bool) -> bool {
+    let old = match next {
+        Some(account) => accounts.insert(key.to_owned(), account),
+        None => accounts.remove(key),
+    };
+    if persist(accounts) {
+        return true;
+    }
+    if let Some(previous) = old {
+        accounts.insert(key.to_owned(), previous);
+    } else {
+        accounts.remove(key);
+    }
+    false
+}
+
 pub fn key_of(name: &str) -> String {
     name.to_lowercase()
 }
@@ -447,6 +465,19 @@ mod tests {
         assert_eq!(ip_of("2001:db8::1"), "2001:db8::1");
         assert_eq!(ip_of("203.0.113.9"), "203.0.113.9");
         assert_eq!(key_of("StEvE"), "steve");
+    }
+
+    #[test]
+    fn failed_account_saves_leave_the_previous_state_intact() {
+        let mut data = Accounts::new();
+        let a = Account { name: "Player".into(), hash: "test".into(), reg_ip: String::new(), reg_at: 1, last_ip: String::new(), last_login: 2 };
+        assert!(!update_account(&mut data, "player", Some(a.clone()), |_| false));
+        assert!(data.is_empty());
+        assert!(update_account(&mut data, "player", Some(a.clone()), |map| map.len() == 1));
+        assert!(!update_account(&mut data, "player", None, |_| false));
+        assert!(!update_account(&mut data, "player", Some(Account { last_login: 3, ..a.clone() }), |_| false));
+        assert_eq!(data.get("player"), Some(&a));
+        assert!(update_account(&mut data, "player", None, |map| map.is_empty()));
     }
 
     #[test]

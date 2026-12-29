@@ -360,23 +360,60 @@ impl Engine {
 
     /// Parses and installs a script, replacing an older one of the same name.
     pub fn load(&mut self, name: &str, src: &str, names: &dyn Names) -> &Loaded {
-        self.drop_script(name);
+        let unit = self.prepare(name, src, names, None);
+        self.install(name, unit)
+    }
+
+    /// Parsing is side-effect free. A failed edit must not run unload triggers, cancel
+    /// a wait, or install variable defaults. A full reload supplies the new function set.
+    pub fn prepare(&self, name: &str, src: &str, names: &dyn Names, batch: Option<&HashSet<String>>) -> parse::Unit {
+        let mut unit = match batch {
+            Some(known) => parse::parse_script(name, src, names, known),
+            None => {
+                let mut known: HashSet<String> = self.scripts.iter()
+                    .filter(|(key, _)| key.as_str() != name)
+                    .flat_map(|(_, script)| script.functions.iter().map(|f| f.name.clone())).collect();
+                known.extend(self.extra_functions.iter().cloned());
+                parse::parse_script(name, src, names, &known)
+            }
+        };
+        if batch.is_none() {
+            for c in &unit.commands {
+                if let Some(other) = self.commands.get(&c.name).filter(|o| o.script != name) {
+                    unit.warnings.push(ScriptError { line: c.line, code: "duplicate", reason: None, detail: format!("/{} ({})", c.name, other.script) });
+                }
+            }
+        }
+        unit
+    }
+
+    pub fn install(&mut self, name: &str, unit: parse::Unit) -> &Loaded {
+        self.tasks.retain(|task| task.script != name);
         self.once.clear();
-        let mut known: HashSet<String> = self.functions.keys().cloned().collect();
-        known.extend(self.extra_functions.iter().cloned());
-        let unit = parse::parse_script(name, src, names, &known);
-        let mut loaded = Loaded {
+        self.insert_unit(name, unit);
+        self.reindex();
+        &self.scripts[name]
+    }
+
+    pub fn install_all(&mut self, batch: Vec<(String, parse::Unit)>) {
+        self.tasks.clear();
+        self.timers.clear();
+        self.scripts.clear();
+        self.once.clear();
+        for (name, unit) in batch {
+            self.insert_unit(&name, unit);
+        }
+        self.reindex();
+    }
+
+    fn insert_unit(&mut self, name: &str, unit: parse::Unit) {
+        let loaded = Loaded {
             commands: unit.commands.into_iter().map(Arc::new).collect(),
             triggers: unit.triggers.into_iter().map(Arc::new).collect(),
             functions: unit.functions.into_iter().map(Arc::new).collect(),
             errors: unit.errors,
             warnings: unit.warnings,
         };
-        for c in &loaded.commands {
-            if let Some(other) = self.commands.get(&c.name).filter(|o| o.script != name) {
-                loaded.warnings.push(ScriptError { line: c.line, code: "duplicate", reason: None, detail: format!("/{} ({})", c.name, other.script) });
-            }
-        }
         // defaults of the `variables:` section are literals, no event is needed to read them
         for (var, value) in &unit.defaults {
             let key: String = var.parts.iter().map(|p| if let TextPart::Lit(s) = p { s.to_lowercase() } else { String::new() }).collect();
@@ -385,8 +422,6 @@ impl Engine {
             }
         }
         self.scripts.insert(name.to_owned(), loaded);
-        self.reindex();
-        &self.scripts[name]
     }
 
     fn drop_script(&mut self, name: &str) {

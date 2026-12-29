@@ -28,6 +28,8 @@ pub const MAX_NBT: usize = 1 << 20;
 pub const REGION_SHIFT: u32 = 9;
 /// With more than this many records waiting after a failed write, the tail is dropped.
 const MAX_BUFFERED: usize = 200_000;
+/// Bound companion data in bytes too. One record can be a whole chest.
+const MAX_NBT_BUFFER: usize = 32 << 20;
 
 /// Days since 1970-01-01 (UTC) of a unix time.
 pub fn day_of(time: u32) -> u32 {
@@ -73,29 +75,33 @@ pub struct Table {
     index: HashMap<String, u32>,
     /// How many names are on disk.
     flushed: usize,
+    flushed_bytes: u64,
 }
 
 impl Table {
     /// Load the table. A last line without its newline is a torn write: it is cut off, and since
     /// tables are written before the records that use them, nothing on disk can refer to it.
-    pub fn open(path: PathBuf) -> Table {
-        let mut names = Vec::new();
-        if let Ok(bytes) = fs::read(&path) {
-            let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-            if whole != bytes.len() {
-                if let Ok(f) = OpenOptions::new().write(true).open(&path) {
-                    let _ = f.set_len(whole as u64);
-                }
-            }
-            names = String::from_utf8_lossy(&bytes[..whole]).lines().map(str::to_owned).collect();
+    pub fn open(path: PathBuf) -> io::Result<Table> {
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let text = std::str::from_utf8(&bytes[..whole]).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid text in BlockLog name table")
+        })?;
+        if whole != bytes.len() {
+            OpenOptions::new().write(true).open(&path)?.set_len(whole as u64)?;
         }
+        let names: Vec<_> = text.lines().map(str::to_owned).collect();
         let mut index = HashMap::with_capacity(names.len());
         for (i, name) in names.iter().enumerate() {
             // The first line of a name wins, like the lookup that wrote it
             index.entry(name.clone()).or_insert(i as u32);
         }
         let flushed = names.len();
-        Table { path, names, index, flushed }
+        Ok(Table { path, names, index, flushed, flushed_bytes: whole as u64 })
     }
 
     pub fn intern(&mut self, name: &str) -> u32 {
@@ -140,9 +146,12 @@ impl Table {
             text.push('\n');
         }
         let mut f = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        f.write_all(text.as_bytes())?;
-        // Block records written next refer to these lines
-        let _ = f.sync_data();
+        if f.metadata()?.len() != self.flushed_bytes {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "name table changed since it was opened"));
+        }
+        // Block records written next refer to these lines.
+        append_batch(&mut f, text.as_bytes(), true)?;
+        self.flushed_bytes += text.len() as u64;
         self.flushed = self.names.len();
         Ok(())
     }
@@ -160,6 +169,12 @@ pub struct FileKey {
 /// Block entity data by where and when its block was broken.
 pub type NbtIndex = HashMap<(i32, i32, i32, u32), Vec<u8>>;
 
+#[derive(Default)]
+struct NbtBatch {
+    bytes: Vec<u8>,
+    records: usize,
+}
+
 pub struct Store {
     root: PathBuf,
     pub users: Table,
@@ -167,7 +182,8 @@ pub struct Store {
     blocks: HashMap<FileKey, Vec<u8>>,
     /// The file the last record went to: runs of records for one file skip building its key.
     last: Option<FileKey>,
-    nbt: HashMap<FileKey, Vec<u8>>,
+    nbt: HashMap<FileKey, NbtBatch>,
+    nbt_bytes: usize,
     text: BTreeMap<u32, String>,
     /// Records waiting for the next flush.
     pub buffered: usize,
@@ -179,23 +195,24 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(root: &Path) -> Store {
-        let _ = fs::create_dir_all(root.join("blocks"));
-        let _ = fs::create_dir_all(root.join("events"));
-        Store {
+    pub fn open(root: &Path) -> io::Result<Store> {
+        fs::create_dir_all(root.join("blocks"))?;
+        fs::create_dir_all(root.join("events"))?;
+        Ok(Store {
             root: root.to_owned(),
-            users: Table::open(root.join("users.tbl")),
-            states: Table::open(root.join("states.tbl")),
+            users: Table::open(root.join("users.tbl"))?,
+            states: Table::open(root.join("states.tbl"))?,
             blocks: HashMap::new(),
             last: None,
             nbt: HashMap::new(),
+            nbt_bytes: 0,
             text: BTreeMap::new(),
             buffered: 0,
             written_blocks: 0,
             written_text: 0,
             lost: 0,
             last_error: None,
-        }
+        })
     }
 
     /// Remember a block change. `world` is a world key; `old` and `new` are state strings.
@@ -231,7 +248,17 @@ impl Store {
             return;
         }
         let key = FileKey { world: world.to_owned(), day: day_of(time), rx: pos.0 >> REGION_SHIFT, rz: pos.2 >> REGION_SHIFT };
-        self.nbt.entry(key).or_default().extend_from_slice(&nbt_entry(pos, time, nbt));
+        let entry = nbt_entry(pos, time, nbt);
+        if self.nbt_bytes + entry.len() > MAX_NBT_BUFFER {
+            self.lost += 1;
+            self.last_error = Some("block entity buffer full".into());
+            return;
+        }
+        let batch = self.nbt.entry(key).or_default();
+        batch.bytes.extend_from_slice(&entry);
+        batch.records += 1;
+        self.nbt_bytes += entry.len();
+        self.buffered += 1;
     }
 
     pub fn nbt_path(&self, key: &FileKey) -> PathBuf {
@@ -277,10 +304,12 @@ impl Store {
                         }
                     }
                 }
-                for (key, bytes) in std::mem::take(&mut self.nbt) {
-                    if let Err(e) = append_nbt(&self.nbt_path(&key), &bytes) {
+                for (key, batch) in std::mem::take(&mut self.nbt) {
+                    if let Err(e) = append_nbt(&self.nbt_path(&key), &batch.bytes) {
                         note(e);
-                        self.nbt.insert(key, bytes);
+                        self.nbt.insert(key, batch);
+                    } else {
+                        self.nbt_bytes -= batch.bytes.len();
                     }
                 }
                 for (day, lines) in std::mem::take(&mut self.text) {
@@ -294,7 +323,8 @@ impl Store {
                 }
             }
         }
-        self.buffered = self.blocks.values().map(|b| b.len() / REC).sum::<usize>() + self.text.values().map(|t| t.matches('\n').count()).sum::<usize>();
+        self.buffered = self.nbt.values().map(|b| b.records).sum::<usize>()
+            + self.blocks.values().map(|b| b.len() / REC).sum::<usize>() + self.text.values().map(|t| t.matches('\n').count()).sum::<usize>();
         match first_error {
             None => Ok(()),
             Some(e) => {
@@ -304,6 +334,7 @@ impl Store {
                     self.lost += self.buffered as u64;
                     self.blocks.clear();
                     self.nbt.clear();
+                    self.nbt_bytes = 0;
                     self.text.clear();
                     self.buffered = 0;
                 }
@@ -346,13 +377,21 @@ fn parse_region(name: &str) -> Option<(i32, i32)> {
     let mut it = name.split('.');
     let ok = it.next()? == "r";
     let (rx, rz) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-    (ok && it.next()? == EXT && it.next().is_none()).then_some((rx, rz))
+    (ok && it.next()? == EXT && it.next().is_none() && name == format!("r.{rx}.{rz}.{EXT}")).then_some((rx, rz))
+}
+
+/// The purger owns only canonical region names, not arbitrary .nbt or .c1 files.
+pub fn is_log_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    if !matches!(ext, EXT | NBT_EXT) { return false; }
+    parse_region(&format!("{stem}.{EXT}")).is_some()
 }
 
 fn dir_names(dir: &Path, dirs: bool) -> Vec<String> {
     let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
     read.filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() == dirs))
+        .filter(|e| e.file_type().is_ok_and(|t| if dirs { t.is_dir() } else { t.is_file() }))
         .filter_map(|e| e.file_name().into_string().ok())
         .collect()
 }
@@ -370,7 +409,18 @@ fn append_records(path: &Path, bytes: &[u8]) -> io::Result<()> {
         // Cannot cut: fill the torn record up instead. Readers skip it (its check byte is wrong).
         f.write_all(&vec![0u8; REC - torn])?;
     }
-    f.write_all(bytes)
+    append_batch(&mut f, bytes, false)
+}
+
+/// A retry replays the entire batch, so remove even *complete* records from a
+/// partial write. Otherwise disk pressure can duplicate events or shift IDs.
+fn append_batch(file: &mut File, bytes: &[u8], sync: bool) -> io::Result<()> {
+    let start = file.metadata()?.len();
+    let result = file.write_all(bytes).and_then(|()| if sync { file.sync_data() } else { Ok(()) });
+    if result.is_err() {
+        file.set_len(start)?;
+    }
+    result
 }
 
 /// One entry of an `.nbt` file: length, place, time, the data, a check of all that.
@@ -424,13 +474,14 @@ fn append_nbt(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    if let Ok(old) = fs::read(path) {
+    if path.try_exists()? {
+        let old = fs::read(path)?;
         let whole = parse_nbt(&old).1;
         if whole != old.len() {
             OpenOptions::new().write(true).open(path)?.set_len(whole as u64)?;
         }
     }
-    OpenOptions::new().create(true).append(true).open(path)?.write_all(bytes)
+    append_batch(&mut OpenOptions::new().create(true).append(true).open(path)?, bytes, false)
 }
 
 /// Add whole lines to a text log, starting on a new line when the file ends in a torn one.
@@ -439,7 +490,8 @@ fn append_text(path: &Path, lines: &str) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let mut torn = false;
-    if let Ok(mut f) = File::open(path) {
+    if path.try_exists()? {
+        let mut f = File::open(path)?;
         if f.metadata()?.len() > 0 {
             let mut last = [0u8; 1];
             f.seek(SeekFrom::End(-1))?;
@@ -451,7 +503,7 @@ fn append_text(path: &Path, lines: &str) -> io::Result<()> {
     if torn {
         f.write_all(b"\n")?;
     }
-    f.write_all(lines.as_bytes())
+    append_batch(&mut f, lines.as_bytes(), false)
 }
 
 /// A block file open for reading (and for flipping rolled-back bits).
@@ -542,10 +594,10 @@ mod tests {
     fn tables_keep_their_numbers() {
         let dir = TestDir::new("table");
         let path = dir.0.join("users.tbl");
-        let mut t = Table::open(path.clone());
+        let mut t = Table::open(path.clone()).unwrap();
         assert_eq!((t.intern("Alice"), t.intern("#fire"), t.intern("Alice"), t.intern("Bob")), (0, 1, 0, 2));
         t.flush().unwrap();
-        let mut t = Table::open(path.clone());
+        let mut t = Table::open(path.clone()).unwrap();
         assert_eq!((t.get(0), t.get(1), t.get(2), t.get(9)), ("Alice", "#fire", "Bob", "?"));
         assert_eq!(t.intern("Bob"), 2);
         assert_eq!(t.intern("Carol"), 3);
@@ -553,7 +605,7 @@ mod tests {
         // A name with a line break cannot shift the numbers of the names after it
         assert_eq!(t.intern("Da\nve"), 4);
         t.flush().unwrap();
-        let t = Table::open(path);
+        let t = Table::open(path).unwrap();
         assert_eq!((t.len(), t.get(4)), (5, "Dave"));
     }
 
@@ -562,7 +614,7 @@ mod tests {
         let dir = TestDir::new("torn-table");
         let path = dir.0.join("states.tbl");
         fs::write(&path, b"air\nstone\noak_st").unwrap();
-        let mut t = Table::open(path.clone());
+        let mut t = Table::open(path.clone()).unwrap();
         assert_eq!(t.len(), 2);
         assert_eq!(fs::read(&path).unwrap(), b"air\nstone\n");
         assert_eq!(t.intern("dirt"), 2);
@@ -573,7 +625,7 @@ mod tests {
     #[test]
     fn records_land_in_region_and_day_files() {
         let dir = TestDir::new("layout");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         s.log_block("overworld", T0, "Alice", (5, 64, 5), Action::Place, "air", "stone");
         s.log_block("overworld", T0 + 1, "Alice", (-1, 64, 600), Action::Break, "stone", "air");
         s.log_block("the_nether", T0 + 86_400, "Bob", (5, 64, 5), Action::Place, "air", "netherrack");
@@ -595,7 +647,7 @@ mod tests {
     #[test]
     fn torn_block_file_is_repaired_on_the_next_write() {
         let dir = TestDir::new("torn-blocks");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         for i in 0..3 {
             s.log_block("overworld", T0 + i, "Alice", (i as i32, 64, 0), Action::Place, "air", "stone");
         }
@@ -616,7 +668,7 @@ mod tests {
         }
 
         // The next write starts on a record boundary
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         s.log_block("overworld", T0 + 9, "Bob", (9, 64, 0), Action::Break, "stone", "air");
         s.flush().unwrap();
         assert_eq!(fs::metadata(&path).unwrap().len(), 4 * REC as u64);
@@ -629,7 +681,7 @@ mod tests {
     #[test]
     fn torn_text_line_does_not_swallow_the_next_one() {
         let dir = TestDir::new("torn-text");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         let rec = |text: &str| TextRec { time: T0, action: Action::Chat, user: "Alice".into(), world: "overworld".into(), x: 0, y: 0, z: 0, amount: 0, text: text.into() };
         s.log_text(&rec("one"));
         s.flush().unwrap();
@@ -648,7 +700,7 @@ mod tests {
     #[test]
     fn block_entity_data_is_kept_and_survives_a_torn_write() {
         let dir = TestDir::new("nbt");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         s.log_nbt("overworld", T0, (5, 64, 5), b"chest with diamonds");
         s.log_nbt("overworld", T0 + 1, (5, 64, 5), b"the same place, a second later");
         s.log_nbt("overworld", T0, (600, 64, 5), b"another region");
@@ -671,7 +723,7 @@ mod tests {
         drop(f);
         assert_eq!(read_nbt(&path).len(), 2);
         // The next write cuts the torn entry off, so what follows it can be read
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         s.log_nbt("overworld", T0 + 2, (8, 64, 5), b"after the crash");
         s.flush().unwrap();
         let index = read_nbt(&path);
@@ -689,7 +741,7 @@ mod tests {
     #[test]
     fn ids_and_names_log_the_same_record() {
         let dir = TestDir::new("ids");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         s.log_block("overworld", T0, "Alice", (5, 64, 5), Action::Place, "air", "stone");
         let (user, air, stone) = (s.users.intern("Alice"), s.states.intern("air"), s.states.intern("stone"));
         // A run in one file, a jump to another region and world, and back
@@ -711,9 +763,43 @@ mod tests {
     }
 
     #[test]
+    fn rejected_tables_do_not_renumber_records() {
+        let dir = TestDir::new("table-errors");
+        let path = dir.0.join("users.tbl");
+        fs::write(&path, b"Alex\n\xff\ntorn").unwrap();
+        assert!(Store::open(&dir.0).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"Alex\n\xff\ntorn");
+        fs::write(&path, b"Alex\n").unwrap();
+        let mut s = Store::open(&dir.0).unwrap();
+        s.log_block("overworld", T0, "Kim", (0, 64, 0), Action::Place, "air", "stone");
+        fs::write(&path, b"Alex\nunexpected\n").unwrap();
+        assert!(s.flush().is_err());
+        assert_eq!(s.written_blocks, 0);
+        assert_eq!(fs::read(&path).unwrap(), b"Alex\nunexpected\n");
+    }
+
+    #[test]
+    fn failed_nbt_is_retried_even_after_the_block_file_succeeds() {
+        let dir = TestDir::new("nbt-retry");
+        let mut s = Store::open(&dir.0).unwrap();
+        let key = FileKey { world: "overworld".into(), day: day_of(T0), rx: 0, rz: 0 };
+        let path = s.nbt_path(&key);
+        fs::create_dir_all(&path).unwrap();
+        s.log_block("overworld", T0, "Sam", (2, 64, 3), Action::Break, "chest", "air");
+        s.log_nbt("overworld", T0, (2, 64, 3), b"contents");
+        assert!(s.flush().is_err());
+        assert_eq!((s.buffered, s.written_blocks), (1, 1));
+        assert!(s.nbt_bytes > 0);
+        fs::remove_dir(&path).unwrap();
+        s.flush().unwrap();
+        assert_eq!((s.buffered, s.written_blocks, s.nbt_bytes), (0, 1, 0));
+        assert_eq!(read_nbt(&path)[&(2, 64, 3, T0)], b"contents");
+    }
+
+    #[test]
     fn a_failed_write_keeps_the_tail() {
         let dir = TestDir::new("fail");
-        let mut s = Store::open(&dir.0);
+        let mut s = Store::open(&dir.0).unwrap();
         // A file where the world folder should be: the write cannot succeed
         fs::write(dir.0.join("blocks").join("overworld"), b"x").unwrap();
         s.log_block("overworld", T0, "Alice", (0, 64, 0), Action::Place, "air", "stone");

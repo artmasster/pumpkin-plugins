@@ -141,8 +141,8 @@ impl Claim {
 
     /// Blocks between this claim and a point, 0 inside.
     pub fn distance(&self, x: i32, z: i32) -> i32 {
-        let dx = (self.x1 - x).max(x - self.x2).max(0);
-        let dz = (self.z1 - z).max(z - self.z2).max(0);
+        let dx = self.x1.saturating_sub(x).max(x.saturating_sub(self.x2)).max(0);
+        let dz = self.z1.saturating_sub(z).max(z.saturating_sub(self.z2)).max(0);
         dx.max(dz)
     }
 
@@ -189,6 +189,25 @@ fn order(a: i32, b: i32) -> (i32, i32) {
 }
 
 impl Book {
+    /// Validate persisted dimensions before expanding them into a chunk index.
+    /// Keep IDs unique when restoring old files without a next_id field.
+    pub fn restore(&mut self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.claims {
+            let valid_side = |a, b| (0..MAX_SIDE).contains(&i32::saturating_sub(b, a));
+            if !valid_side(c.x1, c.x2) || !valid_side(c.z1, c.z2) || !seen.insert(c.id)
+                || c.owner.is_empty() || c.dim.is_empty() || c.trust.values().any(|&level| level > BUILD) {
+                return false;
+            }
+            self.next_id = self.next_id.max(c.id);
+        }
+        if self.next_id == u64::MAX {
+            return false;
+        }
+        self.reindex();
+        true
+    }
+
     pub fn reindex(&mut self) {
         self.index.clear();
         for (i, c) in self.claims.iter().enumerate() {
@@ -230,7 +249,7 @@ impl Book {
         if !cfg.world_ok(dim) {
             return Err(Problem::World);
         }
-        let (w, d) = (x2 - x1 + 1, z2 - z1 + 1);
+        let (w, d) = (x2.saturating_sub(x1).saturating_add(1), z2.saturating_sub(z1).saturating_add(1));
         if w > MAX_SIDE || d > MAX_SIDE {
             return Err(Problem::TooBig);
         }
@@ -258,8 +277,8 @@ impl Book {
         if area > free {
             return Err(Problem::NeedBlocks(area - free));
         }
-        self.next_id += 1;
-        let id = self.next_id;
+        let id = self.next_id.checked_add(1).ok_or(Problem::TooBig)?;
+        self.next_id = id;
         self.claims.push(Claim { id, owner: owner.into(), owner_name: owner_name.into(), dim: dim.into(), x1, z1, x2, z2, trust: BTreeMap::new(), explosions: false, created: now });
         self.reindex();
         Ok(id)
@@ -303,7 +322,7 @@ impl Book {
 /// Claim blocks a player has left.
 pub fn free_blocks(cfg: &Config, ledger: Option<&Ledger>, used: i64) -> i64 {
     let (accrued, bonus) = ledger.map_or((0.0, 0), |l| (l.accrued, l.bonus));
-    i64::from(cfg.initial_blocks) + accrued.floor() as i64 + bonus - used
+    i64::from(cfg.initial_blocks).saturating_add(accrued.floor() as i64).saturating_add(bonus).saturating_sub(used)
 }
 
 /// One minute online.
@@ -393,6 +412,21 @@ mod tests {
         let mut b = Book::default();
         b.create(cfg, "amy", "Amy", OW, (0, 0), (19, 19), 1000, 1).unwrap();
         b
+    }
+
+    #[test]
+    fn restored_claims_have_bounded_sizes_and_unique_ids() {
+        let mut b = book_with(&Config::default().cleaned());
+        b.next_id = 0;
+        assert!(b.restore());
+        assert_eq!(b.next_id, 1);
+        assert_eq!(b.at_id(OW, 5, 6), Some(1));
+        b.claims.push(b.claims[0].clone());
+        assert!(!b.restore());
+        b.claims.pop();
+        b.claims[0].x1 = i32::MIN;
+        b.claims[0].x2 = i32::MAX;
+        assert!(!b.restore());
     }
 
     #[test]

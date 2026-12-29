@@ -25,6 +25,9 @@ struct Trip {
     player: String,
     at: u64,
     from: (f64, f64, f64),
+    world: String,
+    tag: String,
+    home: Home,
 }
 
 struct State {
@@ -50,9 +53,29 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn save(st: &State) {
-    if !c::save_json(FILE, &st.book) {
-        c::log_info("could not write clans.json");
+impl State {
+    fn commit(&mut self, next: Book) -> bool {
+        if !c::save_json(FILE, &next) {
+            c::log_info("could not write clans.json");
+            return false;
+        }
+        self.book = next;
+        true
+    }
+
+    fn forget(&mut self, tag: &str) {
+        self.invites.retain(|_, (invited, _)| invited != tag);
+        self.trips.retain(|trip| trip.tag != tag);
+    }
+
+    fn delete(&mut self, at: usize) -> bool {
+        let mut next = self.book.clone();
+        let clan = next.clans.remove(at);
+        if !self.commit(next) {
+            return false;
+        }
+        self.forget(&clan.tag);
+        true
     }
 }
 
@@ -100,14 +123,16 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             Some("list") => st.book.clans.iter().map(|cl| format!("{} {} ({})", cl.tag, cl.name, cl.members.len())).collect(),
             Some("delete") => match w.get(1).and_then(|t| st.book.clans.iter().position(|cl| cl.tag.eq_ignore_ascii_case(t))) {
                 Some(at) => {
-                    st.book.clans.remove(at);
-                    save(st);
+                    if !st.delete(at) { return vec![c::save_error(th)]; }
                     vec!["deleted".into()]
                 }
                 None => vec!["no such clan".into()],
             },
             Some("reload") => {
-                st.cfg = c::load_config::<Config>("config.toml").cleaned();
+                st.cfg = match c::reload_config::<Config>(th) {
+                    Ok(cfg) => cfg.cleaned(),
+                    Err(e) => return vec![e],
+                };
                 vec!["settings read again".into()]
             }
             _ => vec!["clans version | list | delete <tag> | reload".into()],
@@ -121,28 +146,26 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         Some("create") => {
             let (Some(tag), name_text) = (w.get(1), rest(2)) else { return vec![msg(th, "&f/clan create <แท็ก> <ชื่อแคลน>", "&f/clan create <tag> <name>")] };
             let clan_name = if name_text.trim().is_empty() { tag.clone() } else { name_text };
+            let mut next = st.book.clone();
+            if let Err(e) = next.create(tag, &clan_name, &me, &name, c::now_secs()) {
+                return vec![problem(th, &e)];
+            }
             if st.cfg.create_cost > 0.0 {
-                if st.book.of(&me).is_some() {
-                    return vec![problem(th, &Problem::InAClan)];
-                }
                 match c::game::money::withdraw(&name, st.cfg.create_cost) {
                     Some(Ok(_)) => {}
                     Some(Err(_)) => return vec![msg(th, &format!("&cต้องมีเงิน {} เพื่อตั้งแคลน", st.cfg.create_cost), &format!("&cA clan costs {}", st.cfg.create_cost))],
                     None => return vec![msg(th, "&cระบบเงิน (Basics) ไม่ตอบ ลองใหม่", "&cThe money plugin (Basics) did not answer: try again")],
                 }
             }
-            match st.book.create(tag, &clan_name, &me, &name, c::now_secs()) {
-                Ok(()) => {
-                    save(st);
-                    vec![msg(th, &format!("&aตั้งแคลน [{tag}] แล้ว เชิญเพื่อนด้วย /clan invite <ผู้เล่น>"), &format!("&aClan [{tag}] made: invite friends with /clan invite <player>"))]
+            if !st.commit(next) {
+                if st.cfg.create_cost > 0.0 && c::game::money::deposit(&name, st.cfg.create_cost).is_none() {
+                    c::log_info(&format!("could not refund the creation fee for {me}"));
+                    return vec![msg(th, "&cบันทึกแคลนและคืนเงินไม่สำเร็จ กรุณาแจ้งแอดมิน", "&cClan save and refund failed. Contact an admin.")];
                 }
-                Err(e) => {
-                    if st.cfg.create_cost > 0.0 {
-                        let _ = c::game::money::deposit(&name, st.cfg.create_cost);
-                    }
-                    vec![problem(th, &e)]
-                }
+                return vec![c::save_error(th)];
             }
+            st.invites.remove(&me);
+            vec![msg(th, &format!("&aตั้งแคลน [{tag}] แล้ว เชิญเพื่อนด้วย /clan invite <ผู้เล่น>"), &format!("&aClan [{tag}] made: invite friends with /clan invite <player>"))]
         }
         Some("invite") => {
             let Some(tag) = mine else { return vec![problem(th, &Problem::NotInAClan)] };
@@ -150,6 +173,9 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 return vec![problem(th, &Problem::NotAllowed)];
             }
             let Some(target) = w.get(1).and_then(|n| server.get_all_players().into_iter().find(|p| p.get_name().eq_ignore_ascii_case(n))) else { return vec![msg(th, "&cผู้เล่นไม่ได้ออนไลน์", "&cThat player is not online")] };
+            if st.book.of(&c::game::key(&target)).is_some() {
+                return vec![msg(th, "&cผู้เล่นนี้มีแคลนแล้ว", "&cThat player already has a clan")];
+            }
             st.invites.insert(c::game::key(&target), (tag.clone(), st.tick));
             let button = c::color(if th { "&a[เข้าร่วม]" } else { "&a[Join]" }).click_run_command(&format!("/clan join {tag}"));
             target.send_system_message(pumpkin_plugin_api::text::TextComponent::text("").add_child(c::color(&msg(th, &format!("&f{name} เชิญคุณเข้าแคลน [{tag}] "), &format!("&f{name} invites you to clan [{tag}] ")))).add_child(button), false);
@@ -157,14 +183,15 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
         }
         Some("join") => {
             let Some(tag) = w.get(1) else { return vec![msg(th, "&f/clan join <แท็ก>", "&f/clan join <tag>")] };
-            let invited = st.invites.get(&me).is_some_and(|(t, at)| t.eq_ignore_ascii_case(tag) && st.tick < at + INVITE_TICKS);
+            let invited = st.invites.get(&me).is_some_and(|(t, at)| t.eq_ignore_ascii_case(tag) && st.tick.saturating_sub(*at) < INVITE_TICKS);
             if !invited {
                 return vec![msg(th, "&cยังไม่มีคำเชิญจากแคลนนี้", "&cYou have no invite from that clan")];
             }
-            match st.book.join(tag, &me, &name, st.cfg.max_members) {
+            let mut next = st.book.clone();
+            match next.join(tag, &me, &name, st.cfg.max_members) {
                 Ok(()) => {
+                    if !st.commit(next) { return vec![c::save_error(th)]; }
                     st.invites.remove(&me);
-                    save(st);
                     let tag = st.book.of(&me).map(|cl| cl.tag.clone()).unwrap_or_default();
                     tell_clan(server, &st.book, &tag, &msg(th, &format!("&a{name} เข้าแคลนแล้ว"), &format!("&a{name} joined the clan")));
                     Vec::new()
@@ -172,27 +199,33 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
                 Err(e) => vec![problem(th, &e)],
             }
         }
-        Some("leave") => match st.book.leave(&me) {
-            Ok(()) => {
-                save(st);
-                if let Some(tag) = &mine {
-                    tell_clan(server, &st.book, tag, &msg(th, &format!("&7{name} ออกจากแคลน"), &format!("&7{name} left the clan")));
+        Some("leave") => {
+            let mut next = st.book.clone();
+            match next.leave(&me) {
+                Ok(()) => {
+                    if !st.commit(next) { return vec![c::save_error(th)]; }
+                    st.trips.retain(|t| t.player != me);
+                    if let Some(tag) = &mine {
+                        tell_clan(server, &st.book, tag, &msg(th, &format!("&7{name} ออกจากแคลน"), &format!("&7{name} left the clan")));
+                    }
+                    vec![msg(th, "&7ออกจากแคลนแล้ว", "&7You left the clan")]
                 }
-                vec![msg(th, "&7ออกจากแคลนแล้ว", "&7You left the clan")]
+                Err(e) => vec![problem(th, &e)],
             }
-            Err(e) => vec![problem(th, &e)],
-        },
+        }
         Some(verb @ ("kick" | "promote" | "demote" | "leader")) => {
             let Some((who, who_name)) = w.get(1).and_then(|n| key_by_name(st, server, n)) else { return vec![msg(th, "&cไม่รู้จักผู้เล่นนี้", "&cUnknown player")] };
+            let mut next = st.book.clone();
             let done = match verb {
-                "kick" => st.book.kick(&me, &who),
-                "promote" => st.book.set_rank(&me, &who, Rank::Officer),
-                "demote" => st.book.set_rank(&me, &who, Rank::Member),
-                _ => st.book.set_rank(&me, &who, Rank::Leader),
+                "kick" => next.kick(&me, &who),
+                "promote" => next.set_rank(&me, &who, Rank::Officer),
+                "demote" => next.set_rank(&me, &who, Rank::Member),
+                _ => next.set_rank(&me, &who, Rank::Leader),
             };
             match done {
                 Ok(()) => {
-                    save(st);
+                    if !st.commit(next) { return vec![c::save_error(th)]; }
+                    if verb == "kick" { st.trips.retain(|t| t.player != who); }
                     let line = match verb {
                         "kick" => msg(th, &format!("&7{who_name} ถูกนำออกจากแคลน"), &format!("&7{who_name} was taken out of the clan")),
                         "leader" => msg(th, &format!("&a{who_name} เป็นหัวหน้าแคลนแล้ว"), &format!("&a{who_name} leads the clan now")),
@@ -215,9 +248,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             if w.get(1).map(String::as_str) != Some("confirm") {
                 return vec![msg(th, "&cพิมพ์ /clan disband confirm เพื่อยุบแคลน", "&cType /clan disband confirm to end the clan")];
             }
-            match st.book.disband(&me) {
+            let mut next = st.book.clone();
+            match next.disband(&me) {
                 Ok(clan) => {
-                    save(st);
+                    if !st.commit(next) { return vec![c::save_error(th)]; }
+                    st.forget(&clan.tag);
                     for m in &clan.members {
                         if let Some(o) = c::game::online(server, &m.key) {
                             c::tell(&o, &msg(th, &format!("&7แคลน [{}] ถูกยุบแล้ว", clan.tag), &format!("&7Clan [{}] has ended", clan.tag)));
@@ -256,44 +291,55 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             Vec::new()
         }
         Some("sethome") => {
-            let Some(clan) = st.book.of_mut(&me) else { return vec![problem(th, &Problem::NotInAClan)] };
+            let mut next = st.book.clone();
+            let Some(clan) = next.of_mut(&me) else { return vec![problem(th, &Problem::NotInAClan)] };
             if clan.rank_of(&me) < Some(Rank::Officer) {
                 return vec![problem(th, &Problem::NotAllowed)];
             }
             let at = p.get_position();
             clan.home = Some(Home { world: p.get_world().get_dimension(), x: at.0, y: at.1, z: at.2, yaw: p.get_yaw() });
-            save(st);
+            if !st.commit(next) { return vec![c::save_error(th)]; }
             vec![msg(th, "&aตั้งบ้านแคลนแล้ว", "&aClan home set")]
         }
         Some("home") => {
             let Some(clan) = st.book.of(&me) else { return vec![problem(th, &Problem::NotInAClan)] };
-            if clan.home.is_none() {
+            let Some(home) = clan.home.clone() else {
                 return vec![msg(th, "&cแคลนยังไม่มีบ้าน (/clan sethome)", "&cThe clan has no home yet (/clan sethome)")];
-            }
+            };
             st.trips.retain(|t| t.player != me);
-            st.trips.push(Trip { player: me, at: st.tick + u64::from(st.cfg.home_delay) * 20, from: p.get_position() });
+            st.trips.push(Trip {
+                player: me, at: st.tick + u64::from(st.cfg.home_delay) * 20, from: p.get_position(),
+                world: p.get_world().get_dimension(), tag: clan.tag.clone(), home,
+            });
             vec![msg(th, &format!("&7ยืนนิ่ง {} วินาที", st.cfg.home_delay), &format!("&7Stand still for {}s", st.cfg.home_delay))]
         }
         Some("ff") => {
-            let Some(clan) = st.book.of_mut(&me) else { return vec![problem(th, &Problem::NotInAClan)] };
+            let mut next = st.book.clone();
+            let Some(clan) = next.of_mut(&me) else { return vec![problem(th, &Problem::NotInAClan)] };
             if clan.rank_of(&me) != Some(Rank::Leader) {
                 return vec![problem(th, &Problem::NotAllowed)];
             }
-            clan.friendly_fire = matches!(w.get(1).map(String::as_str), Some("on"));
+            clan.friendly_fire = match w.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return vec![format!("{P}&f/clan ff on|off")],
+            };
             let on = clan.friendly_fire;
-            save(st);
+            if !st.commit(next) { return vec![c::save_error(th)]; }
             vec![msg(th, if on { "&7สมาชิกตีกันได้แล้ว" } else { "&7สมาชิกตีกันไม่ได้แล้ว" }, if on { "&7Members can hurt each other now" } else { "&7Members cannot hurt each other now" })]
         }
         Some("delete") if admin => match w.get(1).and_then(|t| st.book.clans.iter().position(|cl| cl.tag.eq_ignore_ascii_case(t))) {
             Some(at) => {
-                st.book.clans.remove(at);
-                save(st);
+                if !st.delete(at) { return vec![c::save_error(th)]; }
                 vec![msg(th, "&aลบแคลนแล้ว", "&aClan deleted")]
             }
             None => vec![msg(th, "&cไม่มีแคลนนี้", "&cNo such clan")],
         },
         Some("reload") if admin => {
-            st.cfg = c::load_config::<Config>("config.toml").cleaned();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
             vec![msg(st.cfg.thai(), "&aอ่านค่าตั้งใหม่แล้ว", "&aSettings read again")]
         }
         Some("version") => vec![format!("Clans {VERSION}")],
@@ -314,24 +360,30 @@ fn on_tick(server: Server) {
     let Some(mut guard) = try_lock() else { return };
     let Some(st) = guard.as_mut() else { return };
     st.tick += 1;
+    if st.tick.is_multiple_of(20) {
+        st.invites.retain(|_, (_, at)| st.tick.saturating_sub(*at) < INVITE_TICKS);
+    }
     if st.trips.is_empty() {
         return;
     }
     let th = st.cfg.thai();
-    let tick = st.tick;
-    let (due, wait): (Vec<Trip>, Vec<Trip>) = std::mem::take(&mut st.trips).into_iter().partition(|t| tick >= t.at);
-    st.trips = wait;
-    for t in due {
-        let Some(p) = c::game::online(&server, &t.player) else { continue };
-        if c::game::dist2(p.get_position(), t.from) > 0.25 {
-            c::action_bar(&p, &msg(th, "&cขยับแล้ว ยกเลิกการวาร์ป", "&cYou moved: the trip is off"));
-            continue;
+    st.trips.retain(|t| {
+        let Some(p) = c::game::online(&server, &t.player) else { return false };
+        if p.get_world().get_dimension() != t.world || c::game::dist2(p.get_position(), t.from) > 0.25 {
+            c::action_bar(&p, &msg(th, "&cขยับแล้ว ยกเลิกการวาร์ป", "&cYou moved. Trip cancelled."));
+            return false;
         }
-        let Some(home) = st.book.of(&t.player).and_then(|cl| cl.home.clone()) else { continue };
-        if let Some(world) = c::game::world_named(&server, &home.world) {
+        if st.tick < t.at { return true; }
+        let home = &t.home;
+        if st.book.of(&t.player).is_some_and(|cl| cl.tag == t.tag && cl.home.as_ref() == Some(home))
+            && let Some(world) = c::game::world_named(&server, &home.world)
+        {
             p.teleport((home.x, home.y, home.z), Some(home.yaw), None, world);
+        } else {
+            c::tell(&p, &msg(th, "&cบ้านแคลนเปลี่ยนหรือโลกยังไม่พร้อม", "&cClan home changed or world unavailable."));
         }
-    }
+        false
+    });
 }
 
 type Data<E> = <E as FromIntoEvent>::Data;
@@ -411,7 +463,8 @@ impl Plugin for Clans {
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Make and join clans".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Delete clans".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let cfg = c::load_config::<Config>("config.toml").cleaned();
-        let book: Book = c::load_json(FILE).unwrap_or_default();
+        let book: Book = c::load_state(FILE)?;
+        book.validate()?;
         c::log_info(&format!("{} clan(s)", book.clans.len()));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, book, invites: HashMap::new(), trips: Vec::new(), tick: 0 });
         let cmd = Command::new(&["clan".to_owned(), NS.to_owned()], "Clans").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
@@ -426,11 +479,6 @@ impl Plugin for Clans {
 
     fn on_unload(&self, _context: Context) -> Result<(), String> {
         c::mark_stopped();
-        if let Ok(guard) = STATE.lock()
-            && let Some(st) = guard.as_ref()
-        {
-            save(st);
-        }
         Ok(())
     }
 

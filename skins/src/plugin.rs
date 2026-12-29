@@ -499,7 +499,8 @@ impl CommandHandler for Cmd {
                     reply(msg(th, "&cคำสั่งนี้สำหรับผู้ดูแล", "&cThis is for staff"));
                     return Ok(0);
                 }
-                st.cfg = load();
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                st.cfg = cfg.cleaned();
                 reply(msg(st.cfg.language != "en", "&aโหลดไฟล์ตั้งค่าใหม่แล้ว", "&aConfiguration reloaded"));
             }
             _ => {
@@ -588,7 +589,9 @@ impl CommandHandler for Cmd {
                         }
                     }
                 }
-                st.store.flush(&c::data_path(""));
+                if !st.store.flush(&c::data_path("")) {
+                    reply(msg(th, "&eยังบันทึกสกินไม่ได้ ระบบจะลองใหม่อีกครั้ง", "&eSkin changes are pending. Saving will be retried."));
+                }
                 let label: String = st.store.choice(&target).map(|c| c.label().chars().take(60).collect()).unwrap_or_default();
                 let before = st.jobs.len() + st.queue.len();
                 let skin = resolve(st, &target, Some(tell));
@@ -644,7 +647,7 @@ impl Plugin for Skins {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let cfg = load();
-        let store = Store::open(&c::data_path(""));
+        let store = Store::open(&c::data_path(""))?;
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, store, tick: 0, jobs: Vec::new(), queue: VecDeque::new(), cooldown: HashMap::new(), joined: HashMap::new(), refresh: Vec::new(), fetched: 0, failed: 0 });
         // The panel reads this to tell "loaded" from "installed, waiting for a restart"
         c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": c::now_secs() }));
@@ -665,9 +668,12 @@ impl Plugin for Skins {
 
     fn on_unload(&self, _context: Context) -> Result<(), String> {
         if let Some(st) = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
-            st.store.flush(&c::data_path(""));
+            if !st.store.flush(&c::data_path("")) {
+                c::mark_stopped();
+                return Err("skins could not save pending changes".into());
+            }
         }
-        c::remove_file("status.json");
+        c::mark_stopped();
         Ok(())
     }
 }

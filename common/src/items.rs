@@ -72,8 +72,9 @@ pub fn decode(text: &str) -> Item {
         let part = (|| {
             let id = u16::from_str_radix(rest.get(..4)?, 16).ok()?;
             let len = usize::try_from(u32::from_str_radix(rest.get(4..12)?, 16).ok()?).ok()?;
-            let value = hex(rest.get(12..12 + len.checked_mul(2)?)?)?;
-            Some((id, value, 12 + len * 2))
+            let used = 12usize.checked_add(len.checked_mul(2)?)?;
+            let value = hex(rest.get(12..used)?)?;
+            Some((id, value, used))
         })();
         match part {
             Some((id, value, used)) => {
@@ -137,6 +138,7 @@ mod tests {
         }
         // A huge length must not overflow or allocate
         assert!(decode("sword|0001ffffffff00").lossy);
+        assert!(decode("sword|00017ffffffe00").lossy);
     }
 
     #[test]

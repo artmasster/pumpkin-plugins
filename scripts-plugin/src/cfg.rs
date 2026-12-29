@@ -132,6 +132,8 @@ const TEXTS: &[(&str, &str, &str)] = &[
     ("busy", "&cScripts กำลังทำงานอยู่ ลองใหม่อีกครั้ง", "&cScripts is busy, try again"),
     ("reloaded", "&aโหลด {name} แล้ว: {commands} คำสั่ง {triggers} event {functions} ฟังก์ชัน", "&aLoaded {name}: {commands} commands, {triggers} events, {functions} functions"),
     ("reloaded_errors", "&eโหลด {name} แล้ว แต่มี {errors} จุดที่ผิด: {commands} คำสั่ง {triggers} event {functions} ฟังก์ชัน", "&eLoaded {name} with {errors} errors: {commands} commands, {triggers} events, {functions} functions"),
+    ("reload_aborted", "&cยังใช้สคริปต์ชุดเดิมอยู่ แก้ไฟล์แล้วโหลดใหม่", "&cThe current scripts are still running. Fix the files and reload."),
+    ("scan_failed", "&cอ่านโฟลเดอร์ scripts ไม่ครบ ตรวจชื่อไฟล์ซ้ำ จำนวนไฟล์ และสิทธิ์อ่าน", "&cCould not scan scripts. Check duplicate names, file count and read permissions."),
     ("reload_all", "&aโหลดสคริปต์ {files} ไฟล์ ผิด {errors} จุด", "&aLoaded {files} script files, {errors} errors"),
     ("not_found", "&cไม่พบสคริปต์ {name}", "&cScript not found: {name}"),
     ("is_disabled", "&cสคริปต์ {name} ปิดอยู่ ใช้ /sk enable {name}", "&cScript {name} is disabled, use /sk enable {name}"),

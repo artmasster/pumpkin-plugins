@@ -10,6 +10,7 @@ pumpkin-plugin-api.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 tracing.workspace = true
 # Non-blocking HTTP client (`mcsv_common::http`) for plugins that ask for `http.outbound`
 wasip2 = { version = "1", optional = true }

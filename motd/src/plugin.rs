@@ -24,6 +24,7 @@ const STATE_FILE: &str = "state.json";
 struct State {
     cfg: Config,
     maintenance: Maintenance,
+    unavailable: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -57,6 +58,10 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> (Vec<String>, Vec<S
     let th = st.cfg.thai();
     let arg = w.get(1).map_or("", String::as_str);
     let mut kicks = Vec::new();
+    let previous = st.maintenance.clone();
+    if st.unavailable && !matches!(w.first().map(String::as_str), Some("reload" | "version" | "status")) {
+        return (vec![c::reload_error(th, STATE_FILE)], kicks);
+    }
     let lines = match w.first().map_or("", String::as_str) {
         "on" => {
             let secs = if arg.is_empty() { Some(0) } else { sign::parse_duration(arg) };
@@ -65,7 +70,6 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> (Vec<String>, Vec<S
             };
             st.maintenance.on = true;
             st.maintenance.until = if secs == 0 { 0 } else { c::now_secs() + secs };
-            c::save_json(STATE_FILE, &st.maintenance);
             if st.cfg.kick_on_enable {
                 kicks = server
                     .get_all_players()
@@ -79,14 +83,10 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> (Vec<String>, Vec<S
         "off" => {
             st.maintenance.on = false;
             st.maintenance.until = 0;
-            c::save_json(STATE_FILE, &st.maintenance);
             vec![format!("&a{}", tr(th, "ปิดโหมดปิดปรับปรุงแล้ว ทุกคนเข้าได้ตามปกติ", "Maintenance is off, everyone can join"))]
         }
         "add" | "remove" if (1..=32).contains(&arg.len()) => {
             let changed = if w[0] == "add" { st.maintenance.allow(arg) } else { st.maintenance.disallow(arg) };
-            if changed {
-                c::save_json(STATE_FILE, &st.maintenance);
-            }
             let line = match (w[0].as_str(), changed) {
                 ("add", true) => tr(th, "เข้าได้ระหว่างปิดปรับปรุง", "may join during maintenance"),
                 ("add", false) => tr(th, "อยู่ในรายชื่ออยู่แล้ว", "is already on the list"),
@@ -108,8 +108,20 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> (Vec<String>, Vec<S
             vec![format!("{mode} &7· MOTD {} &f{}", tr(th, "ที่ตั้งไว้", "configured:"), st.cfg.motd.len())]
         }
         "reload" => {
-            st.cfg = load();
-            vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))]
+            let cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return (vec![e], Vec::new()),
+            };
+            if st.unavailable {
+                let Ok(Some(mut state)) = c::try_json::<Maintenance>(STATE_FILE) else {
+                    return (vec![c::reload_error(th, STATE_FILE)], Vec::new());
+                };
+                state.expire(c::now_secs());
+                st.maintenance = state;
+                st.unavailable = false;
+            }
+            st.cfg = cfg;
+            return (vec![format!("&a{}", tr(st.cfg.thai(), "โหลดไฟล์ตั้งค่าใหม่แล้ว", "Configuration reloaded"))], Vec::new());
         }
         "version" => vec![format!("&fMotd {VERSION}")],
         _ => vec![format!(
@@ -118,6 +130,10 @@ fn command(st: &mut State, server: &Server, w: &[String]) -> (Vec<String>, Vec<S
             p = tr(th, "ผู้เล่น", "player")
         )],
     };
+    if previous != st.maintenance && !c::save_json(STATE_FILE, &st.maintenance) {
+        st.maintenance = previous;
+        return (vec![c::save_error(th)], Vec::new());
+    }
     (lines, kicks)
 }
 
@@ -205,11 +221,14 @@ impl Plugin for Motd {
             default: PermissionDefault::Op(PermissionLevel::Three),
             children: vec![],
         });
-        let maintenance: Maintenance = c::load_json(STATE_FILE).unwrap_or_default();
+        let data = c::load_state::<Maintenance>(STATE_FILE);
+        let unavailable = data.is_err();
+        let mut maintenance = data.unwrap_or_else(|_| Maintenance { on: true, ..Maintenance::default() });
+        maintenance.expire(c::now_secs());
         if maintenance.on {
             c::log_info("maintenance mode is ON: only ops and listed players can join (/maintenance off)");
         }
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg: load(), maintenance });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg: load(), maintenance, unavailable });
         c::save_json("status.json", &serde_json::json!({ "version": VERSION, "loaded_at": c::now_secs() }));
 
         // No `.suggest()`: Pumpkin 0.2.2 panics when a console that is a TTY asks a WASM plugin for suggestions

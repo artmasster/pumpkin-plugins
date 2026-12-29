@@ -183,6 +183,21 @@ pub struct Spawner {
     pub radius: f32,
 }
 
+/// Keep file edits within the same bounds as the spawner commands.
+pub fn validate_spawners(list: &[Spawner]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    if list.len() > 500 { return Err("spawners.json contains more than 500 spawners".into()); }
+    for (i, sp) in list.iter().enumerate() {
+        if !valid_id(&sp.name) || !valid_id(&sp.mob) || !seen.insert(&sp.name) || sp.world.trim().is_empty()
+            || ![sp.x, sp.y, sp.z].iter().all(|n| n.is_finite() && n.abs() <= 30_000_000.0)
+            || !(1..=50).contains(&sp.max) || !(1..=86_400).contains(&sp.seconds) || !(0.0..=32.0).contains(&sp.radius)
+        {
+            return Err(format!("spawners.json entry {} has a duplicate name or invalid values", i + 1));
+        }
+    }
+    Ok(())
+}
+
 /// Lower case letters, digits and `_`.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
@@ -332,6 +347,10 @@ pub fn parse_mobs(file: &str, text: &str, out: &mut Vec<Note>) -> Vec<MobDef> {
             return Vec::new();
         }
     };
+    from_table(file, table, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, out: &mut Vec<Note>) -> Vec<MobDef> {
     let mut mobs = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");
@@ -575,6 +594,16 @@ mod tests {
         let list = parse_mobs("mobs/test.toml", text, &mut notes);
         let list = merge_mobs(list, &mut notes);
         (list, notes)
+    }
+
+    #[test]
+    fn spawner_files_follow_the_same_rules_as_commands() {
+        let sp = Spawner { name: "camp".into(), mob: "guard".into(), world: "overworld".into(),
+            x: 0.0, y: 64.0, z: 0.0, max: 1, seconds: 1, radius: 0.0 };
+        assert!(validate_spawners(std::slice::from_ref(&sp)).is_ok());
+        assert!(validate_spawners(&[sp.clone(), sp.clone()]).is_err());
+        assert!(validate_spawners(&[Spawner { seconds: 0, ..sp.clone() }]).is_err());
+        assert!(validate_spawners(&[Spawner { radius: f32::NAN, ..sp }]).is_err());
     }
 
     #[test]

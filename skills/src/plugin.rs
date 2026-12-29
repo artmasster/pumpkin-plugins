@@ -4,7 +4,7 @@
 //! inventory (Pumpkin 0.2.2 cannot drop items into the world from a plugin); with no room it is
 //! not given. More damage changes the hit in a blocking handler of `EntityDamageByEntityEvent`.
 //! Blocks placed by players are remembered in memory only; after a restart they teach once more.
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use mcsv_common as c;
@@ -33,8 +33,7 @@ struct State {
     list: Vec<Skill>,
     notes: Vec<Note>,
     learners: HashMap<String, Learner>,
-    placed: HashSet<deeds::Spot>,
-    placed_order: VecDeque<deeds::Spot>,
+    placed: deeds::Placed,
     kills: Kills,
     wins: HashSet<String>,
     random: u64,
@@ -71,45 +70,21 @@ fn random(st: &mut State) -> f64 {
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
 
-fn load() -> (Config, Vec<Skill>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Skill>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("skills").exists();
-    let _ = std::fs::create_dir_all(c::data_path("skills"));
-    if first {
-        let _ = std::fs::write(c::data_path("skills/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("skills")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("skills/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_skills(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("skills"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_skills(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 fn learn(st: &mut State, p: &Player, deed: &Deed, spot: Option<deeds::Spot>) {
-    if matches!(p.get_gamemode(), GameMode::Creative | GameMode::Spectator) {
+    if st.placed.skip(deed, spot, st.cfg.placed_memory)
+        || matches!(p.get_gamemode(), GameMode::Creative | GameMode::Spectator)
+    {
         return;
-    }
-    match (deed, spot) {
-        (Deed::Break(_), Some(spot)) if st.placed.remove(&spot) => return,
-        (Deed::Place(_), Some(spot)) => {
-            if st.cfg.placed_memory > 0 && st.placed.insert(spot.clone()) {
-                st.placed_order.push_back(spot);
-                while st.placed_order.len() > st.cfg.placed_memory as usize {
-                    if let Some(old) = st.placed_order.pop_front() {
-                        st.placed.remove(&old);
-                    }
-                }
-            }
-        }
-        _ => {}
     }
     let th = st.cfg.thai();
     let me = c::game::key(p);
@@ -273,7 +248,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("reload") if admin => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            st.placed.limit(cfg.placed_memory);
             (st.cfg, st.list, st.notes) = (cfg, list, notes);
             let mut out = vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} ทักษะ", st.list.len()), &format!("&aRead again: {} skill(s)", st.list.len()))];
             out.extend(st.notes.iter().take(20).map(|n| format!("&6! &7{}", n.text(th))));
@@ -341,11 +320,11 @@ impl Plugin for Skills {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "See skills".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage skills".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let learners: HashMap<String, Learner> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let learners: HashMap<String, Learner> = c::load_state(FILE)?;
         c::log_info(&format!("{} skill(s), {} player(s){}", list.len(), learners.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/skills reload)", notes.len()) }));
         let random = c::now_secs().wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, learners, placed: HashSet::new(), placed_order: VecDeque::new(), kills: Kills::default(), wins: HashSet::new(), random, tick: 0, dirty: false });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, learners, placed: deeds::Placed::default(), kills: Kills::default(), wins: HashSet::new(), random, tick: 0, dirty: false });
         let cmd = Command::new(&[NS.to_owned(), "skill".to_owned()], "Skills").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:use"));
         deeds::listen(&context, Deeds)?;

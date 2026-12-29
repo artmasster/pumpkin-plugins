@@ -83,14 +83,9 @@ impl Config {
     }
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
-}
+#[path = "../../common/src/atomic.rs"]
+mod atomic;
+pub use atomic::write_atomic;
 
 fn quote(s: &str) -> String {
     toml::Value::String(s.to_owned()).to_string()
@@ -184,17 +179,46 @@ fn clean_tracks(raw: BTreeMap<String, Vec<String>>) -> (BTreeMap<String, Vec<Str
     (tracks, bad)
 }
 
-fn stems(dir: &Path, ext: &str) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<String> = rd
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            (p.extension().and_then(|x| x.to_str()) == Some(ext)).then(|| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned)).flatten()
-        })
-        .collect();
+fn stems(dir: &Path, ext: &str, bad: &mut Vec<String>) -> Vec<String> {
+    let folder = dir.file_name().and_then(|s| s.to_str()).unwrap_or("permissions");
+    let rd = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            bad.push(format!("{folder}: {e}"));
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in rd {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if path.extension().and_then(|x| x.to_str()) == Some(ext) {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        out.push(stem.to_owned());
+                    } else {
+                        bad.push(format!("{folder}: invalid file name"));
+                    }
+                }
+            }
+            Err(e) => bad.push(format!("{folder}: {e}")),
+        }
+    }
     out.sort();
     out
+}
+
+fn optional(dir: &Path, name: &str, bad: &mut Vec<String>) -> Option<String> {
+    match std::fs::read_to_string(dir.join(name)) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound {
+                bad.push(format!("{name}: {e}"));
+            }
+            None
+        }
+    }
 }
 
 /// What `load` found on disk.
@@ -211,7 +235,7 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
     let mut d = Data { default_group: default_group.to_owned(), next_expiry: u64::MAX, ..Default::default() };
     let mut bad = Vec::new();
     let mut entries: Vec<String> = Vec::new();
-    for name in stems(&dir.join("groups"), "toml") {
+    for name in stems(&dir.join("groups"), "toml", &mut bad) {
         if !valid_name(&name) {
             bad.push(format!("groups/{name}.toml: bad group name"));
             continue;
@@ -224,7 +248,7 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
             Err(e) => bad.push(format!("groups/{name}.toml: {e}")),
         }
     }
-    for stem in stems(&dir.join("users"), "json") {
+    for stem in stems(&dir.join("users"), "json", &mut bad) {
         let Some(id) = parse_uuid(&stem) else {
             bad.push(format!("users/{stem}.json: the file name is not a UUID"));
             continue;
@@ -241,7 +265,7 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
             Err(e) => bad.push(format!("users/{stem}.json: {e}")),
         }
     }
-    if let Ok(text) = std::fs::read_to_string(dir.join("tracks.toml")) {
+    if let Some(text) = optional(dir, "tracks.toml", &mut bad) {
         match toml::from_str::<TracksFile>(&text) {
             Ok(f) => {
                 let (tracks, refused) = clean_tracks(f.tracks);
@@ -251,7 +275,7 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
             Err(e) => bad.push(format!("tracks.toml: {}", e.to_string().lines().next().unwrap_or(""))),
         }
     }
-    if let Ok(text) = std::fs::read_to_string(dir.join("names.json")) {
+    if let Some(text) = optional(dir, "names.json", &mut bad) {
         match serde_json::from_str::<BTreeMap<String, NameEntry>>(&text) {
             Ok(names) => d.names = names.into_iter().filter(|(k, e)| *k == e.name.to_lowercase() && parse_uuid(&e.uuid).is_some()).collect(),
             Err(e) => bad.push(format!("names.json: {e}")),
@@ -264,6 +288,10 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
         d.names.insert(name.to_lowercase(), NameEntry { uuid: id, name });
     }
     d.ensure_default();
+    // The generated fallback must never replace a broken, owner-edited group.
+    if bad.iter().any(|err| err.starts_with(&format!("groups/{default_group}.toml:")) || err.starts_with("groups:")) {
+        d.dirty_groups.remove(default_group);
+    }
     d.refresh_expiry();
     Loaded { data: d, bad_files: bad, bad_entries: entries }
 }
@@ -271,38 +299,36 @@ pub fn load(dir: &Path, default_group: &str) -> Loaded {
 /// Write what changed. `names` also writes the name index (it grows with every new player, so
 /// the caller does that on a timer rather than on every join). Returns the number of failures.
 pub fn flush(d: &mut Data, dir: &Path, names: bool) -> usize {
-    let mut failed = 0;
-    let mut check = |r: io::Result<()>| {
-        if r.is_err() {
-            failed += 1;
-        }
+    let remove = |path: &Path| match std::fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
     };
-    for name in std::mem::take(&mut d.dirty_groups) {
+    // Keep failed writes *and* removals queued. A later sync may only
+    // replace the in-memory data once all pending changes are on disk.
+    d.dirty_groups.retain(|name| {
         let path = dir.join("groups").join(format!("{name}.toml"));
-        match d.groups.get(&name) {
-            Some(nodes) => check(write_atomic(&path, group_toml(&name, nodes).as_bytes())),
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-    }
-    for id in std::mem::take(&mut d.dirty_users) {
+        match d.groups.get(name) {
+            Some(nodes) => write_atomic(&path, group_toml(name, nodes).as_bytes()),
+            None => remove(&path),
+        }.is_err()
+    });
+    d.dirty_users.retain(|id| {
         let path = dir.join("users").join(format!("{id}.json"));
-        match d.users.get(&id) {
-            Some(u) => check(serde_json::to_vec_pretty(u).map_err(io::Error::other).and_then(|b| write_atomic(&path, &b))),
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
+        match d.users.get(id) {
+            Some(u) => serde_json::to_vec_pretty(u).map_err(io::Error::other).and_then(|b| write_atomic(&path, &b)),
+            None => remove(&path),
+        }.is_err()
+    });
+    if d.dirty_tracks {
+        d.dirty_tracks = toml::to_string_pretty(&TracksFile { tracks: d.tracks.clone() })
+            .map_err(io::Error::other)
+            .and_then(|text| write_atomic(&dir.join("tracks.toml"), format!("# Perms tracks: name = [groups from lowest to highest]. Edit, then run /lp sync.\n{text}").as_bytes()))
+            .is_err();
     }
-    if std::mem::take(&mut d.dirty_tracks) {
-        let text = toml::to_string_pretty(&TracksFile { tracks: d.tracks.clone() }).unwrap_or_default();
-        check(write_atomic(&dir.join("tracks.toml"), format!("# Perms tracks: name = [groups from lowest to highest]. Edit, then run /lp sync.\n{text}").as_bytes()));
+    if names && d.dirty_names {
+        d.dirty_names = serde_json::to_vec(&d.names).map_err(io::Error::other).and_then(|b| write_atomic(&dir.join("names.json"), &b)).is_err();
     }
-    if names && std::mem::take(&mut d.dirty_names) {
-        check(serde_json::to_vec(&d.names).map_err(io::Error::other).and_then(|b| write_atomic(&dir.join("names.json"), &b)));
-    }
-    failed
+    d.dirty_groups.len() + d.dirty_users.len() + usize::from(d.dirty_tracks) + usize::from(names && d.dirty_names)
 }
 
 // ---- action log ----
@@ -688,6 +714,25 @@ mod tests {
             assert_eq!(c.editor_url, EDITOR_URL, "{bad}");
         }
         assert!(EDITOR_URL.is_empty() || EDITOR_URL.starts_with("https://"));
+    }
+
+    #[test]
+    fn failed_flush_is_retried_and_broken_defaults_survive() {
+        let dir = tmp();
+        let mut d = sample();
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let n = d.dirty_groups.len() + d.dirty_users.len() + 2;
+        assert_eq!(flush(&mut d, &blocked, true), n);
+        assert_eq!(flush(&mut d, &blocked, true), n);
+        assert_eq!(flush(&mut d, &dir, true), 0);
+        let path = dir.join("groups/default.toml");
+        std::fs::write(&path, "nodes = [").unwrap();
+        let mut loaded = load(&dir, "default");
+        assert!(!loaded.bad_files.is_empty());
+        assert_eq!(flush(&mut loaded.data, &dir, true), 0);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "nodes = [");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

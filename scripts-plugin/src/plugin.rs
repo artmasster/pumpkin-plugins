@@ -1310,124 +1310,160 @@ fn player_by_entity(server: &Server, entity_id: i32) -> Option<Player> {
 
 /// (path under `scripts/`, script key, enabled) of every script file, sorted. Folders may be three deep;
 /// a `-` in front of the file or of one of its folders switches the script off.
-fn script_files() -> Vec<(String, String, bool)> {
-    fn walk(rel: &str, depth: u32, out: &mut Vec<(String, String, bool)>) {
-        let Ok(dir) = std::fs::read_dir(c::data_path(&format!("scripts/{rel}"))) else { return };
-        for entry in dir.filter_map(Result::ok) {
+type ScriptFile = (String, String, bool);
+
+fn script_files() -> Result<Vec<ScriptFile>, ()> {
+    fn walk(rel: &str, depth: u32, out: &mut Vec<ScriptFile>) -> Result<(), ()> {
+        let dir = std::fs::read_dir(c::data_path(&format!("scripts/{rel}"))).map_err(|_| ())?;
+        for entry in dir {
+            let entry = entry.map_err(|_| ())?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                if depth < 3 && out.len() < 2000 {
-                    walk(&path, depth + 1, out);
-                }
-            } else if let Some(stem) = path.strip_suffix(".sk") {
-                if let Some(key) = cfg::script_path(stem) {
-                    let enabled = !path.split('/').any(|part| part.starts_with('-'));
-                    out.push((path.clone(), key, enabled));
-                }
+            let kind = entry.file_type().map_err(|_| ())?;
+            if kind.is_dir() {
+                if depth < 3 { walk(&path, depth + 1, out)?; }
+            } else if let Some(stem) = path.strip_suffix(".sk")
+                && let Some(key) = cfg::script_path(stem)
+            {
+                if out.len() >= 2000 { return Err(()); }
+                let enabled = !path.split('/').any(|part| part.starts_with('-'));
+                out.push((path, key, enabled));
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    walk("", 0, &mut out);
-    out.sort();
-    out
+    walk("", 0, &mut out)?;
+    let mut keys = HashSet::new();
+    if out.iter().any(|(_, name, enabled)| *enabled && !keys.insert(name)) { return Err(()); }
+    out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    Ok(out)
 }
 
-fn register_command(ctx: &Context, name: &str, aliases: &[String]) {
-    let mut names = vec![name.to_owned()];
-    names.extend(aliases.iter().cloned());
-    let handler = || ScriptCmd { name: name.to_owned() };
-    let cmd = Command::new(&names, "Scripts command").execute(handler()).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(handler()));
-    ctx.register_command(cmd, &format!("{NS}:script"));
-}
-
-/// Tells Pumpkin about script commands it does not know yet. Returns the new labels.
+/// Keep callbacks bound to the typed label. If an alias is removed or reassigned,
+/// a command Pumpkin remembers will route through the current table.
 fn register_new(st: &mut State) -> Vec<String> {
     let guard = CONTEXT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(ctx) = guard.as_ref() else { return Vec::new() };
     let mut fresh = Vec::new();
-    let mut names: Vec<String> = st.eng.command_labels();
+    let mut names = st.eng.command_labels();
     names.sort();
     for label in names {
-        let Some(def) = st.eng.command(&label).cloned() else { continue };
-        if def.name != label || st.registered.contains(&label) {
-            continue;
+        if st.registered.insert(label.clone()) {
+            let handler = || ScriptCmd { name: label.clone() };
+            let cmd = Command::new(std::slice::from_ref(&label), "Scripts command").execute(handler())
+                .then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(handler()));
+            ctx.register_command(cmd, &format!("{NS}:script"));
+            if st.eng.command(&label).is_some_and(|def| def.name == label) {
+                fresh.push(label);
+            }
         }
-        let aliases: Vec<String> = def.aliases.iter().filter(|a| !st.registered.contains(*a)).cloned().collect();
-        register_command(ctx, &def.name, &aliases);
-        st.registered.insert(def.name.clone());
-        st.registered.extend(aliases);
-        fresh.push(def.name.clone());
     }
     fresh
 }
 
-/// Loads one file. Returns the lines to show (errors and warnings) and the error count.
-fn load_file(st: &mut State, file: &str, name: &str, registry: &Registry) -> (Vec<String>, usize) {
-    let th = st.cfg.th();
+fn source(cfg: &Config, file: &str) -> Result<String, String> {
+    use std::io::Read;
+    let th = cfg.th();
     let path = c::data_path(&format!("scripts/{file}"));
-    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-    if size > st.cfg.max_script_bytes {
-        return (vec![fill(tr(th, "too_big"), &[("name", file.to_owned()), ("max", st.cfg.max_script_bytes.to_string())])], 1);
+    let unreadable = || fill(tr(th, "unreadable"), &[("name", file.to_owned())]);
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(|_| unreadable())?.take(cfg.max_script_bytes + 1)
+        .read_to_end(&mut bytes).map_err(|_| unreadable())?;
+    if bytes.len() as u64 > cfg.max_script_bytes {
+        return Err(fill(tr(th, "too_big"), &[("name", file.to_owned()), ("max", cfg.max_script_bytes.to_string())]));
     }
-    let Ok(src) = std::fs::read_to_string(&path) else {
-        return (vec![fill(tr(th, "unreadable"), &[("name", file.to_owned())])], 1);
-    };
-    let loaded = st.eng.load(name, &src, registry);
-    let mut lines = Vec::new();
-    for e in &loaded.errors {
-        lines.push(fill(tr(th, "error"), &[("file", file.to_owned()), ("text", cfg::format_error(th, e))]));
-    }
-    for e in &loaded.warnings {
-        lines.push(fill(tr(th, "warning"), &[("file", file.to_owned()), ("text", cfg::format_error(th, e))]));
-    }
-    let errors = loaded.errors.len();
-    let counts = [("name", file.to_owned()), ("commands", loaded.commands.len().to_string()), ("triggers", loaded.triggers.len().to_string()), ("functions", loaded.functions.len().to_string()), ("errors", errors.to_string())];
-    lines.push(fill(tr(th, if errors == 0 { "reloaded" } else { "reloaded_errors" }), &counts));
-    (lines, errors)
+    String::from_utf8(bytes).map_err(|_| unreadable())
 }
 
-/// (Re)loads every enabled script. Scripts whose file is gone or disabled are unloaded first.
-fn load_all(st: &mut State, server: Option<&Server>) -> (Vec<String>, usize, usize) {
-    let files = script_files();
-    let registry = Registry::default();
-    let keep: HashSet<&String> = files.iter().filter(|f| f.2).map(|f| &f.1).collect();
-    let gone: Vec<String> = st.eng.scripts.keys().filter(|k| !keep.contains(k)).cloned().collect();
-    for name in gone {
-        unload(st, server, &name);
+fn diagnostics(th: bool, file: &str, unit: &parse::Unit, summary: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (kind, entries) in [("error", &unit.errors), ("warning", &unit.warnings)] {
+        for e in entries {
+            lines.push(fill(tr(th, kind), &[("file", file.to_owned()), ("text", cfg::format_error(th, e))]));
+        }
     }
-    // functions of every file are known before the first one is parsed
-    st.eng.extra_functions.clear();
-    for (file, _, enabled) in &files {
-        if *enabled {
-            if let Ok(src) = std::fs::read_to_string(c::data_path(&format!("scripts/{file}"))) {
-                st.eng.extra_functions.extend(parse::function_names(&src));
+    if summary {
+        let counts = [("name", file.to_owned()), ("commands", unit.commands.len().to_string()), ("triggers", unit.triggers.len().to_string()),
+            ("functions", unit.functions.len().to_string()), ("errors", unit.errors.len().to_string())];
+        lines.push(fill(tr(th, if unit.errors.is_empty() { "reloaded" } else { "reloaded_errors" }), &counts));
+    }
+    lines
+}
+
+fn prepare_one(st: &State, file: &str, name: &str, say: &dyn Fn(&str)) -> Option<parse::Unit> {
+    let src = match source(&st.cfg, file) {
+        Ok(src) => src,
+        Err(error) => { say(&error); return None; }
+    };
+    let unit = st.eng.prepare(name, &src, &Registry::default(), None);
+    for line in diagnostics(st.cfg.th(), file, &unit, false) { say(&line); }
+    if !unit.errors.is_empty() {
+        say(tr(st.cfg.th(), "reload_aborted"));
+        return None;
+    }
+    Some(unit)
+}
+
+fn install_one(st: &mut State, server: &Server, name: &str, unit: parse::Unit) {
+    with(st, server, |eng, w| eng.fire_script(w, name, EventKind::Unload));
+    st.eng.install(name, unit);
+    refresh(st);
+    with(st, server, |eng, w| eng.fire_script(w, name, EventKind::Load));
+}
+
+/// On startup keep supporting partially valid files. On reload, validate every new
+/// file and all cross-file function names before touching the current engine.
+fn load_all(st: &mut State, server: Option<&Server>, cfg: Config) -> (Vec<String>, usize, usize) {
+    let th = cfg.th();
+    let Ok(files) = script_files() else { return (vec![tr(th, "scan_failed").into()], 1, 0) };
+    let registry = Registry::default();
+    let mut names = HashSet::new();
+    let mut sources = Vec::new();
+    let mut lines = Vec::new();
+    let mut errors = 0;
+    for (file, name, enabled) in files {
+        if !enabled { continue; }
+        match source(&cfg, &file) {
+            Err(e) => { lines.push(e); errors += 1; }
+            Ok(src) => {
+                names.extend(parse::function_names(&src));
+                sources.push((file, name, src));
             }
         }
     }
-    let (mut lines, mut errors, mut count) = (Vec::new(), 0, 0);
-    for (file, name, enabled) in &files {
-        if !*enabled {
-            continue;
+    let mut batch = Vec::new();
+    let mut commands = HashMap::new();
+    for (file, name, src) in sources {
+        let mut unit = st.eng.prepare(&name, &src, &registry, Some(&names));
+        for cmd in &unit.commands {
+            if let Some(other) = commands.insert(cmd.name.clone(), name.clone()) {
+                unit.warnings.push(parse::ScriptError { line: cmd.line, code: "duplicate", reason: None, detail: format!("/{} ({})", cmd.name, other) });
+            }
         }
-        if let Some(server) = server {
-            with(st, server, |eng, w| eng.fire_script(w, name, EventKind::Unload));
+        errors += unit.errors.len();
+        lines.extend(diagnostics(th, &file, &unit, server.is_none() && !unit.errors.is_empty()));
+        batch.push((name, unit));
+    }
+    if let Some(server) = server {
+        if errors != 0 {
+            return (lines, errors, 0);
         }
-        let (mut l, e) = load_file(st, file, name, &registry);
-        // one summary line per clean file is noise on a reload of everything
-        if e == 0 {
-            l.pop();
-        }
-        lines.append(&mut l);
-        errors += e;
-        count += 1;
-        if let Some(server) = server {
-            with(st, server, |eng, w| eng.fire_script(w, name, EventKind::Load));
+        for name in st.eng.scripts.keys().cloned().collect::<Vec<_>>() {
+            with(st, server, |eng, w| eng.fire_script(w, &name, EventKind::Unload));
         }
     }
-    st.eng.extra_functions.clear();
+    st.eng.limits = cfg.limits();
+    st.eng.msgs = cfg.messages();
+    st.cfg = cfg;
+    let count = batch.len();
+    st.eng.install_all(batch);
     refresh(st);
+    if let Some(server) = server {
+        for name in st.eng.scripts.keys().cloned().collect::<Vec<_>>() {
+            with(st, server, |eng, w| eng.fire_script(w, &name, EventKind::Load));
+        }
+    }
     (lines, errors, count)
 }
 
@@ -2248,26 +2284,28 @@ impl CommandHandler for Admin {
         match words.first().map(|w| w.to_lowercase()).as_deref() {
             Some("reload") => {
                 if matches!(name_arg.to_lowercase().as_str(), "" | "all" | "scripts" | "config") {
-                    st.cfg = c::load_config::<Config>("config.toml").cleaned();
-                    st.eng.limits = st.cfg.limits();
-                    st.eng.msgs = st.cfg.messages();
-                    let (lines, errors, files) = load_all(st, Some(&server));
+                    let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                    let (lines, errors, files) = load_all(st, Some(&server), cfg.cleaned());
                     lines.iter().for_each(|l| say(l));
+                    if errors != 0 {
+                        say(tr(th, "reload_aborted"));
+                        return Ok(0);
+                    }
                     say(&fill(tr(th, "reload_all"), &[("files", files.to_string()), ("errors", errors.to_string())]));
                 } else {
                     let Some(want) = cfg::script_path(&name_arg) else {
                         say(&fill(tr(th, "not_found"), &[("name", name_arg.chars().take(40).collect())]));
                         return Ok(0);
                     };
-                    match script_files().into_iter().find(|f| f.1 == want) {
+                    let Ok(files) = script_files() else { say(tr(th, "scan_failed")); return Ok(0) };
+                    match files.into_iter().find(|f| f.1 == want) {
                         None => say(&fill(tr(th, "not_found"), &[("name", want)])),
                         Some((_, name, false)) => say(&fill(tr(th, "is_disabled"), &[("name", name)])),
                         Some((file, name, true)) => {
-                            with(st, &server, |eng, w| eng.fire_script(w, &name, EventKind::Unload));
-                            let (lines, _) = load_file(st, &file, &name, &Registry::default());
-                            refresh(st);
-                            with(st, &server, |eng, w| eng.fire_script(w, &name, EventKind::Load));
-                            lines.iter().for_each(|l| say(l));
+                            let Some(unit) = prepare_one(st, &file, &name, &say) else { return Ok(0) };
+                            let summary = diagnostics(th, &file, &unit, true).pop();
+                            install_one(st, &server, &name, unit);
+                            if let Some(line) = summary { say(&line); }
                         }
                     }
                 }
@@ -2279,7 +2317,8 @@ impl CommandHandler for Admin {
             }
             Some(action @ ("enable" | "disable")) => {
                 let enable = action == "enable";
-                let found = cfg::script_path(&name_arg).and_then(|want| script_files().into_iter().find(|f| f.1 == want));
+                let Ok(files) = script_files() else { say(tr(th, "scan_failed")); return Ok(0) };
+                let found = cfg::script_path(&name_arg).and_then(|want| files.into_iter().find(|f| f.1 == want));
                 match found {
                     None => say(&fill(tr(th, "not_found"), &[("name", name_arg.chars().take(40).collect())])),
                     Some((_, name, enabled)) if enabled == enable => say(&fill(tr(th, if enable { "already_enabled" } else { "already_disabled" }), &[("name", name)])),
@@ -2288,20 +2327,21 @@ impl CommandHandler for Admin {
                         let (folder, base) = file.rsplit_once('/').map_or(("", file.as_str()), |(f, b)| (f, b));
                         let base = if enable { base.trim_start_matches('-').to_owned() } else { format!("-{base}") };
                         let to = if folder.is_empty() { base } else { format!("{folder}/{base}") };
-                        if to == file {
+                        if to == file || (enable && folder.split('/').any(|part| part.starts_with('-'))) {
                             say(&fill(tr(th, "rename_failed"), &[("name", file)]));
                             return Ok(0);
                         }
+                        let candidate = if enable {
+                            let Some(unit) = prepare_one(st, &file, &name, &say) else { return Ok(0) };
+                            Some(unit)
+                        } else { None };
                         let (from_path, to_path) = (c::data_path(&format!("scripts/{file}")), c::data_path(&format!("scripts/{to}")));
-                        if to_path.exists() || std::fs::rename(&from_path, &to_path).is_err() {
+                        if to_path.try_exists().unwrap_or(true) || std::fs::rename(&from_path, &to_path).is_err() {
                             say(&fill(tr(th, "rename_failed"), &[("name", file)]));
                             return Ok(0);
                         }
-                        if enable {
-                            let (lines, _) = load_file(st, &to, &name, &Registry::default());
-                            refresh(st);
-                            with(st, &server, |eng, w| eng.fire_script(w, &name, EventKind::Load));
-                            lines.iter().for_each(|l| say(l));
+                        if let Some(unit) = candidate {
+                            install_one(st, &server, &name, unit);
                             for name in register_new(st) {
                                 say(&fill(tr(th, "new_command"), &[("name", name)]));
                             }
@@ -2314,7 +2354,7 @@ impl CommandHandler for Admin {
                 }
             }
             Some("list") => {
-                let files = script_files();
+                let Ok(files) = script_files() else { say(tr(th, "scan_failed")); return Ok(0) };
                 if files.is_empty() {
                     say(tr(th, "list_none"));
                 }
@@ -2386,18 +2426,14 @@ impl Plugin for Scripts {
         let scripts = c::data_path("scripts");
         if !scripts.exists() && std::fs::create_dir_all(&scripts).is_ok() {
             for (name, text) in cfg::EXAMPLES {
-                let _ = std::fs::write(scripts.join(name), text);
+                c::files::read_or_create_text(&scripts.join(name), text)?;
             }
         }
         let mut eng = Engine::new(cfg.limits(), cfg.messages());
-        if let Some(vars) = c::load_json::<serde_json::Value>("variables.json").and_then(VarStore::from_json) {
-            eng.vars = vars;
-        } else if c::data_path("variables.json").exists() {
-            // never overwrite a file we could not read
-            let _ = std::fs::rename(c::data_path("variables.json"), c::data_path(&format!("variables.broken-{}.json", now() as u64)));
-            c::log_info("variables.json could not be read; it was kept under another name and variables start empty");
+        if let Some(raw) = c::try_json("variables.json")? {
+            eng.vars = VarStore::from_json(raw).ok_or("variables.json (invalid variables)")?;
         }
-        let seen = c::load_json::<HashMap<String, String>>("seen.json").unwrap_or_default();
+        let seen = c::load_state::<HashMap<String, String>>("seen.json")?;
         let mut st = State {
             cfg,
             eng,
@@ -2460,7 +2496,8 @@ impl Plugin for Scripts {
         context.register_event_handler(OnTeleport, p, true)?;
         context.register_event_handler(OnWeather, p, true)?;
 
-        let (lines, errors, files) = load_all(&mut st, None);
+        let cfg = st.cfg.clone();
+        let (lines, errors, files) = load_all(&mut st, None, cfg);
         for line in &lines {
             c::log_info(&c::plain(line));
         }

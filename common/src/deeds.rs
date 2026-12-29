@@ -105,6 +105,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_replaced_block_outlives_its_first_entry() {
+        let mut placed = Placed::default();
+        let put = Deed::Place("ore".into());
+        let dig = Deed::Break("ore".into());
+        let at = |x| Some(("world".into(), x, 1, 2));
+        placed.skip(&put, at(0), 2);
+        assert!(placed.skip(&dig, at(0), 2));
+        placed.skip(&put, at(0), 2);
+        placed.skip(&put, at(1), 2);
+        assert!(placed.skip(&dig, at(0), 2));
+        assert!(!placed.skip(&dig, at(0), 2));
+        placed.skip(&put, at(2), 2);
+        placed.skip(&put, at(3), 2);
+        assert!(!placed.skip(&dig, at(1), 2));
+        placed.limit(0);
+        assert!(placed.at.is_empty() && placed.order.is_empty());
+    }
+
+    #[test]
     fn deeds_say_what_and_how_many() {
         assert_eq!(Deed::Smelt("iron_ingot".into(), 5).count(), 5);
         assert_eq!(Deed::Fish.target(), "*");
@@ -124,6 +143,45 @@ use pumpkin_plugin_api::Context;
 
 /// A block: world, x, y, z.
 pub type Spot = (String, i32, i32, i32);
+
+/// A bounded FIFO of blocks that were placed by players. Removing a position also
+/// removes its place in the queue so it cannot evict a later block at the same spot.
+#[derive(Default)]
+pub struct Placed {
+    at: HashMap<Spot, u64>,
+    order: std::collections::BTreeMap<u64, Spot>,
+    next: u64,
+}
+
+impl Placed {
+    pub fn limit(&mut self, max: u32) {
+        while self.order.len() > max as usize {
+            if let Some((_, spot)) = self.order.pop_first() {
+                self.at.remove(&spot);
+            }
+        }
+    }
+
+    /// Track all players, including those in creative. Skip rewards for repeat breaks.
+    pub fn skip(&mut self, deed: &Deed, spot: Option<Spot>, max: u32) -> bool {
+        let Some(spot) = spot else { return false };
+        if !matches!(deed, Deed::Break(_) | Deed::Place(_)) { return false; }
+        let old = self.at.remove(&spot);
+        if let Some(id) = old {
+            self.order.remove(&id);
+        }
+        if matches!(deed, Deed::Break(_)) {
+            return old.is_some();
+        }
+        if max > 0 {
+            self.next += 1;
+            self.at.insert(spot.clone(), self.next);
+            self.order.insert(self.next, spot);
+            self.limit(max);
+        }
+        false
+    }
+}
 
 /// Where a plugin takes its players' deeds.
 pub trait Sink: Copy + Send + Sync + 'static {

@@ -99,23 +99,29 @@ pub fn is_wild(kind: &str) -> bool {
 pub struct Seen {
     pub kind: String,
     pub named: bool,
+    pub protected: bool,
     pub age_secs: u64,
     pub world: usize,
     pub chunk: (i32, i32),
+}
+
+/// Shared by the preview and both automatic and manual clears.
+pub fn clearable(cfg: &Config, e: &Seen) -> bool {
+    !e.protected && cfg.remove.contains(&e.kind) && e.age_secs >= cfg.min_age && !(cfg.keep_named && e.named)
 }
 
 /// Indexes a timed or manual clear removes.
 pub fn pick_clear(cfg: &Config, seen: &[Seen]) -> Vec<usize> {
     seen.iter()
         .enumerate()
-        .filter(|(_, e)| cfg.remove.contains(&e.kind) && e.age_secs >= cfg.min_age && !(cfg.keep_named && e.named))
+        .filter(|(_, e)| clearable(cfg, e))
         .map(|(i, _)| i)
         .collect()
 }
 
 /// Indexes `/cleaner killmobs` removes: hostile mobs without a name.
 pub fn pick_hostile(seen: &[Seen]) -> Vec<usize> {
-    seen.iter().enumerate().filter(|(_, e)| HOSTILE.contains(&e.kind.as_str()) && !e.named).map(|(i, _)| i).collect()
+    seen.iter().enumerate().filter(|(_, e)| !e.protected && HOSTILE.contains(&e.kind.as_str()) && !e.named).map(|(i, _)| i).collect()
 }
 
 /// Indexes over the per-chunk limit: in each chunk the oldest `chunk-limit` limited mobs stay.
@@ -125,7 +131,7 @@ pub fn pick_over_limit(cfg: &Config, seen: &[Seen]) -> Vec<usize> {
     }
     let mut by_chunk: HashMap<(usize, i32, i32), Vec<usize>> = HashMap::new();
     for (i, e) in seen.iter().enumerate() {
-        if cfg.limited.contains(&e.kind) && !(cfg.keep_named && e.named) {
+        if !e.protected && cfg.limited.contains(&e.kind) && !(cfg.keep_named && e.named) {
             by_chunk.entry((e.world, e.chunk.0, e.chunk.1)).or_default().push(i);
         }
     }
@@ -147,7 +153,7 @@ pub fn pick_over_cap(cfg: &Config, seen: &[Seen]) -> Vec<usize> {
     }
     let mut by_world: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, e) in seen.iter().enumerate() {
-        if is_wild(&e.kind) && !e.named {
+        if !e.protected && is_wild(&e.kind) && !e.named {
             by_world.entry(e.world).or_default().push(i);
         }
     }
@@ -164,7 +170,7 @@ pub fn pick_over_cap(cfg: &Config, seen: &[Seen]) -> Vec<usize> {
 
 /// The warning to send when the time left went from `before` to `now` seconds.
 pub fn due_warning(cfg: &Config, before: u64, now: u64) -> Option<u64> {
-    cfg.warnings.iter().copied().filter(|w| before > *w && now <= *w).min()
+    (now > 0 && cfg.warnings.iter().any(|w| before > *w && now <= *w)).then_some(now)
 }
 
 /// `EntityType::ExperienceOrb` → `experience_orb` (kinds arrive as Rust enum names).
@@ -189,7 +195,25 @@ mod tests {
     use super::*;
 
     fn e(kind: &str, named: bool, age: u64, chunk: (i32, i32)) -> Seen {
-        Seen { kind: kind.into(), named, age_secs: age, world: 0, chunk }
+        Seen { kind: kind.into(), named, protected: false, age_secs: age, world: 0, chunk }
+    }
+
+    #[test]
+    fn occupied_and_managed_entities_are_never_culled_or_counted_toward_limits() {
+        let cfg = Config {
+            remove: vec!["zombie".into()], keep_named: false, mob_cap: 1, chunk_limit: 1,
+            ..Config::default()
+        }.cleaned();
+        let seen = [
+            Seen { protected: true, ..e("zombie", false, 99, (0, 0)) },
+            e("zombie", false, 80, (0, 0)),
+            e("zombie", false, 20, (0, 0)),
+        ];
+        assert!(!clearable(&cfg, &seen[0]));
+        assert_eq!(pick_clear(&cfg, &seen), vec![1, 2]);
+        assert_eq!(pick_hostile(&seen), vec![1, 2]);
+        assert_eq!(pick_over_cap(&cfg, &seen), vec![2]);
+        assert_eq!(pick_over_limit(&cfg, &seen), vec![2]);
     }
 
     #[test]
@@ -265,9 +289,10 @@ mod tests {
         let cfg = Config::default().cleaned();
         assert_eq!(due_warning(&cfg, 61, 60), Some(60));
         assert_eq!(due_warning(&cfg, 60, 59), None);
-        assert_eq!(due_warning(&cfg, 31, 29), Some(30));
-        // A long stall that jumps several marks only sends the nearest one
-        assert_eq!(due_warning(&cfg, 100, 4), Some(5));
+        assert_eq!(due_warning(&cfg, 31, 29), Some(29));
+        // A stalled tick reports the actual time remaining, once.
+        assert_eq!(due_warning(&cfg, 100, 4), Some(4));
+        assert_eq!(due_warning(&cfg, 100, 0), None);
         assert_eq!(due_warning(&cfg, 4, 3), None);
         assert_eq!(snake("EntityType::ExperienceOrb"), "experience_orb");
         assert_eq!(kind_key(" Minecraft:Item "), "item");

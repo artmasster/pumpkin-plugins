@@ -346,65 +346,48 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
 
 // ---- reading the owner's files ------------------------------------------------
 
-fn names_in(rel: &str) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path(rel)).map(|dir| dir.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
-    names.sort();
-    names
-}
-
 struct Loaded {
     cfg: Config,
     models: Vec<Arc<Data>>,
     notes: Vec<Note>,
     pack: Option<Built>,
+    placed: Vec<Placed>,
 }
 
-fn load() -> Loaded {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load(existing: bool) -> Result<Loaded, String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
+    let placed = match c::try_json::<Vec<Placed>>(PLACED_FILE)? {
+        Some(list) if defs::valid_placements(&list) => list,
+        None if !existing => Vec::new(),
+        _ => return Err(PLACED_FILE.into()),
+    };
     let mut notes = Vec::new();
-    let first = !c::data_path("models").exists();
-    let _ = std::fs::create_dir_all(c::data_path("models"));
-    if first {
-        // Something to look at before the owner's own models are there: /models place example
-        let _ = std::fs::write(c::data_path("models/example.bbmodel"), defs::EXAMPLE_MODEL);
-        let _ = std::fs::write(c::data_path("models/example.toml"), defs::EXAMPLE_SETTINGS);
+    let dir = c::data_path("models");
+    if !dir.try_exists().map_err(|e| format!("models ({e})"))? {
+        c::files::read_or_create_text(&dir.join("example.bbmodel"), defs::EXAMPLE_MODEL)?;
+        c::files::read_or_create_text(&dir.join("example.toml"), defs::EXAMPLE_SETTINGS)?;
     }
 
     let mut models: Vec<Arc<Data>> = Vec::new();
-    for file in names_in("models") {
+    for (file, is_dir) in c::files::entries(&dir)? {
+        if is_dir {
+            continue;
+        }
         let Some(stem) = file.strip_suffix(".bbmodel") else { continue };
         let place = format!("models/{file}");
         let path = c::data_path(&place);
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE) {
-            notes.push(Note::new(&place, "ไฟล์ใหญ่เกินไป", "the file is too large"));
-            continue;
+        if std::fs::metadata(&path).map_err(|e| format!("{place} ({e})"))?.len() > MAX_FILE {
+            return Err(format!("{place} (> {} MiB)", MAX_FILE >> 20));
         }
-        let Some(text) = std::fs::read(&path).ok().and_then(|b| String::from_utf8(b).ok()) else {
-            notes.push(Note::new(&place, "อ่านไฟล์ไม่ได้", "cannot be read"));
-            continue;
-        };
-        let model = match bbmodel::parse(&text).and_then(|raw| rig::build(stem, &raw)) {
-            Ok(model) => model,
-            Err(why) => {
-                notes.push(Note::plain(&place, &why));
-                continue;
-            }
-        };
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{place} ({e})"))?;
+        let model = bbmodel::parse(&text).and_then(|raw| rig::build(stem, &raw)).map_err(|e| format!("{place} ({e})"))?;
         if models.iter().any(|m| m.model.name == model.name) {
-            notes.push(Note::new(&place, format!("มีโมเดลชื่อ {} อยู่แล้ว ไฟล์นี้ถูกข้าม", model.name), format!("there already is a model named {}; this file is skipped", model.name)));
-            continue;
+            return Err(format!("{place} (duplicate model {})", model.name));
         }
         for note in &model.notes {
             notes.push(Note::plain(&place, note));
         }
-        let set = match std::fs::read_to_string(c::data_path(&format!("models/{stem}.toml"))) {
-            Ok(text) => toml::from_str::<Settings>(&text).unwrap_or_else(|e| {
-                notes.push(Note::plain(&format!("models/{stem}.toml"), &e.to_string().lines().next().unwrap_or_default().to_owned()));
-                Settings::default()
-            }),
-            Err(_) => Settings::default(),
-        }
-        .cleaned();
+        let set = c::files::optional::<Settings>(&dir.join(format!("{stem}.toml")))?.unwrap_or_default().cleaned();
         let items = model.bones.iter().map(|b| (!b.cubes.is_empty()).then(|| pack::item_id(&model.name, &b.name))).collect();
         let named = |name: &str| model.animation(&rig::plain_name(name));
         let worn = pack::worn_model(&model).map(|_| pack::worn_id(&model.name));
@@ -428,23 +411,14 @@ fn load() -> Loaded {
     let started = Instant::now();
     let list: Vec<&Model> = models.iter().map(|d| &d.model).collect();
     let made: Vec<Entry> = pack::generate(&list, &mut notes);
-    let built = match pack::assemble(&cfg.pack, made) {
-        Ok(files) => {
-            let bytes = mcsv_pack::zip(&files);
-            let mut sha = c::sha1::Sha1::new();
-            sha.update(&bytes);
-            let sha1 = c::sha1::hex(&sha.finish());
-            if std::fs::write(c::data_path("pack.zip"), &bytes).is_err() {
-                notes.push(Note::new("pack.zip", "เขียนไฟล์ไม่ได้", "cannot be written"));
-            }
-            Some(Built { bytes: Arc::new(bytes), sha1, files: files.len(), took_ms: started.elapsed().as_millis() })
-        }
-        Err(note) => {
-            notes.push(note);
-            None
-        }
-    };
-    Loaded { cfg, models, notes, pack: built }
+    let files = pack::assemble(&cfg.pack, made).map_err(|e| e.text(cfg.thai()).to_owned())?;
+    let bytes = mcsv_pack::zip(&files);
+    let mut sha = c::sha1::Sha1::new();
+    sha.update(&bytes);
+    let sha1 = c::sha1::hex(&sha.finish());
+    c::files::write_atomic(&c::data_path("pack.zip"), &bytes).map_err(|e| format!("pack.zip ({e})"))?;
+    let built = Built { bytes: Arc::new(bytes), sha1, files: files.len(), took_ms: started.elapsed().as_millis() };
+    Ok(Loaded { cfg, models, notes, pack: Some(built), placed })
 }
 
 /// Open or close the download port to match the settings.
@@ -1098,8 +1072,7 @@ fn lost_entities(st: &mut State, p: &Player) {
 }
 
 /// Bring the list of models that stand in the world back from `placed.json`.
-fn restore_placed(st: &mut State) {
-    let list: Vec<Placed> = c::load_json(PLACED_FILE).unwrap_or_default();
+fn restore_placed(st: &mut State, list: Vec<Placed>) {
     st.waiting.clear();
     for p in list {
         st.next_id = st.next_id.max(p.id + 1);
@@ -1135,7 +1108,7 @@ fn apply(st: &mut State, loaded: Loaded) {
     st.models = loaded.models;
     st.notes = loaded.notes;
     st.pack = loaded.pack;
-    restore_placed(st);
+    restore_placed(st, loaded.placed);
     // Models on creatures, and ones another plugin put somewhere, stay if their model is still there
     for mut inst in riding {
         // A model made of an item has no file to read again
@@ -1694,7 +1667,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String], af
             out
         }
         Some("reload") => {
-            let loaded = load();
+            let existing = !st.waiting.is_empty() || st.instances.iter().any(|i| i.kept);
+            let loaded = match load(existing) {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             apply(st, loaded);
             let mut out = vec![msg(th, &format!("&aโหลดใหม่แล้ว &7โมเดล {} ตัว", st.models.len()), &format!("&aReloaded &7{} model(s)", st.models.len()))];
             if let Some(b) = &st.pack {
@@ -2213,7 +2190,7 @@ impl Plugin for Models {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:command"), description: "Manage models".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let loaded = load();
+        let loaded = load(false)?;
         let mut st = State {
             cfg: Config::default(),
             models: Vec::new(),

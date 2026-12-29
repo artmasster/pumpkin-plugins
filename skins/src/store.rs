@@ -81,46 +81,34 @@ pub enum Lookup<'a> {
     Fetch { stale: Option<&'a Cached> },
 }
 
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
-}
+#[path = "../../common/src/atomic.rs"]
+mod atomic;
+#[path = "../../common/src/json.rs"]
+mod json;
+pub use atomic::write_atomic;
 
 impl Store {
-    /// A file that cannot be read starts empty: skins are fetched again, choices are lost
-    /// (and the broken file is kept beside the new one).
-    pub fn open(dir: &Path) -> Store {
-        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    /// Choices are authoritative. Only the downloaded texture cache is disposable.
+    pub fn open(dir: &Path) -> Result<Store, String> {
         let mut store = Store::default();
-        if let Some(text) = read("players.json") {
-            match serde_json::from_str::<BTreeMap<String, Choice>>(&text) {
-                Ok(map) => store.players = map.into_iter().filter(|(k, _)| crate::cfg::valid_name(k)).map(|(k, v)| (k.to_ascii_lowercase(), v)).collect(),
-                Err(_) => {
-                    let _ = std::fs::rename(dir.join("players.json"), dir.join("players.broken.json"));
-                }
+        let choices: BTreeMap<String, Choice> = json::read(&dir.join("players.json"))?.unwrap_or_default();
+        for (name, choice) in choices {
+            if store.players.insert(name.to_ascii_lowercase(), choice).is_some() {
+                return Err("players.json contains duplicate player names".into());
             }
         }
-        if let Some(text) = read("cache.json") {
-            store.cache = serde_json::from_str(&text).unwrap_or_default();
-        }
-        store
+        store.cache = json::read(&dir.join("cache.json")).ok().flatten().unwrap_or_default();
+        Ok(store)
     }
 
     pub fn flush(&mut self, dir: &Path) -> bool {
-        let mut ok = true;
         if self.players_dirty {
-            self.players_dirty = false;
-            ok &= serde_json::to_vec_pretty(&self.players).is_ok_and(|b| write_atomic(&dir.join("players.json"), &b).is_ok());
+            self.players_dirty = !serde_json::to_vec_pretty(&self.players).is_ok_and(|b| write_atomic(&dir.join("players.json"), &b).is_ok());
         }
         if self.cache_dirty {
-            self.cache_dirty = false;
-            ok &= serde_json::to_vec(&self.cache).is_ok_and(|b| write_atomic(&dir.join("cache.json"), &b).is_ok());
+            self.cache_dirty = !serde_json::to_vec(&self.cache).is_ok_and(|b| write_atomic(&dir.join("cache.json"), &b).is_ok());
         }
-        ok
+        !self.players_dirty && !self.cache_dirty
     }
 
     pub fn choice(&self, player: &str) -> Option<&Choice> {
@@ -230,7 +218,7 @@ mod tests {
     #[test]
     fn choices_and_cache_survive_a_restart() {
         let dir = temp("restart");
-        let mut s = Store::open(&dir);
+        let mut s = Store::open(&dir).unwrap();
         s.choose("Alice", Some(Choice::Name { skin: "notch".into() }));
         s.choose("Bob", Some(Choice::Url { url: "https://x.com/a.png".into(), slim: true }));
         s.choose("Carol", Some(Choice::Name { skin: "jeb_".into() }));
@@ -239,7 +227,7 @@ mod tests {
         s.put("name:nobody", Cached { missing: true, at: 100, ..Default::default() });
         assert!(s.flush(&dir));
         assert!(!s.players_dirty && !s.cache_dirty);
-        let back = Store::open(&dir);
+        let back = Store::open(&dir).unwrap();
         assert_eq!(back.choice("ALICE"), Some(&Choice::Name { skin: "notch".into() }));
         assert_eq!(back.choice("bob").unwrap().key(), "url:slim|https://x.com/a.png");
         assert_eq!(back.choice("carol"), None);
@@ -250,14 +238,28 @@ mod tests {
         assert_eq!(back.lookup("name:nobody", 100 + MISSING_SECS, 1000), Lookup::Fetch { stale: None });
         assert_eq!(back.lookup("name:never", 200, 1000), Lookup::Fetch { stale: None });
         // Choosing the same again writes nothing
-        let mut again = Store::open(&dir);
+        let mut again = Store::open(&dir).unwrap();
         again.choose("alice", Some(Choice::Name { skin: "notch".into() }));
         assert!(!again.players_dirty);
-        // A broken file starts over and is kept
-        std::fs::write(dir.join("players.json"), "{ nope").unwrap();
         std::fs::write(dir.join("cache.json"), "[]").unwrap();
-        let broken = Store::open(&dir);
-        assert!(broken.players.is_empty() && broken.cache.is_empty() && dir.join("players.broken.json").exists());
+        assert!(Store::open(&dir).unwrap().cache.is_empty());
+        std::fs::write(dir.join("players.json"), "{ nope").unwrap();
+        assert!(Store::open(&dir).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("players.json")).unwrap(), "{ nope");
+    }
+
+    #[test]
+    fn failed_flush_retries_only_the_unsaved_file() {
+        let dir = temp("failed");
+        let mut s = Store::default();
+        s.choose("abc", Some(Choice::Name { skin: "skin".into() }));
+        s.put("name:skin", Cached::default());
+        std::fs::create_dir(dir.join("players.json")).unwrap();
+        assert!(!s.flush(&dir));
+        assert!(s.players_dirty && !s.cache_dirty);
+        std::fs::remove_dir(dir.join("players.json")).unwrap();
+        assert!(s.flush(&dir));
+        assert_eq!(Store::open(&dir).unwrap().choice("abc"), s.choice("abc"));
     }
 
     #[test]

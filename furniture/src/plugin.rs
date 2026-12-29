@@ -100,26 +100,14 @@ fn find<'a>(list: &'a [Kind], id: &str) -> Option<&'a Kind> {
 
 // ---- files ----------------------------------------------------------------------------
 
-fn load() -> (Config, Vec<Kind>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Kind>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("furniture").exists();
-    let _ = std::fs::create_dir_all(c::data_path("furniture"));
-    if first {
-        let _ = std::fs::write(c::data_path("furniture/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("furniture")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("furniture/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_kinds(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("furniture"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_kinds(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 fn save(st: &mut State) {
@@ -291,8 +279,7 @@ fn place(st: &mut State, p: &Player, clicked: &BlockPos) -> bool {
     if st.placed.contains_key(&key) || !world.get_block_state(BlockPos { x: at.x, y: at.y, z: at.z }).is_air {
         return true;
     }
-    if let Err(owner) = c::game::may(p, f64::from(at.x), f64::from(at.z), "build") {
-        c::action_bar(p, &msg(th, &format!("&cที่นี่เป็นที่ดินของ {owner}"), &format!("&cThis land belongs to {owner}")));
+    if !c::game::can_build(p, &key, th) {
         return true;
     }
     let me = c::game::key(p);
@@ -316,20 +303,13 @@ fn take(st: &mut State, server: &Server, p: &Player, key: &Key) -> bool {
     let th = st.cfg.thai();
     let Some(live) = st.placed.get(key) else { return false };
     let Some(kind) = find(&st.list, &live.piece.kind).cloned() else { return false };
-    if let Err(owner) = c::game::may(p, f64::from(key.1), f64::from(key.3), "build") {
-        c::action_bar(p, &msg(th, &format!("&cที่นี่เป็นที่ดินของ {owner}"), &format!("&cThis land belongs to {owner}")));
+    if !c::game::can_build(p, key, th) {
         return false;
     }
     let creative = matches!(p.get_gamemode(), GameMode::Creative);
-    if !creative {
-        if c::game::empty_slots(p) == 0 {
-            c::action_bar(p, &msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first"));
-            return false;
-        }
-        if !c::game::give_item(p, &kind.item, 1) {
-            c::action_bar(p, &msg(th, "&cตอนนี้เก็บไม่ได้ (CustomItems ไม่ตอบ) ลองใหม่", "&cCannot take it now (CustomItems did not answer): try again"));
-            return false;
-        }
+    if !creative && let Err(error) = c::game::exchange(p, &[], &[(&kind.item, 1)], 0.0) {
+        c::action_bar(p, &format!("{P}{}", error.message(th)));
+        return false;
     }
     if let Some(mut live) = st.placed.remove(key) {
         hide(&mut live, &mut st.boxes);
@@ -539,7 +519,10 @@ fn run(st: &mut State, server: &Server, w: &[String]) -> Vec<String> {
             out
         }
         Some("reload") => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             for live in st.placed.values_mut() {
                 hide(live, &mut st.boxes);
             }
@@ -548,13 +531,28 @@ fn run(st: &mut State, server: &Server, w: &[String]) -> Vec<String> {
             vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} อย่าง", st.list.len()), &format!("&aRead again: {} kind(s)", st.list.len()))]
         }
         Some("give") => {
-            let (Some(id), Some(name)) = (w.get(1), w.get(2)) else { return vec![msg(th, "&f/furniture give <ชื่อ> <ผู้เล่น> [จำนวน]", "&f/furniture give <id> <player> [count]")] };
-            let Some(kind) = find(&st.list, id) else { return vec![msg(th, "&cไม่มีเฟอร์นิเจอร์นี้", "&cNo such furniture")] };
-            let count = w.get(3).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).clamp(1, 64);
-            let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name().eq_ignore_ascii_case(name)) else { return vec![msg(th, "&cผู้เล่นไม่ได้ออนไลน์", "&cThat player is not online")] };
-            if c::game::give_item(&p, &kind.item, count) { vec![msg(th, "&aให้แล้ว", "&aGiven")] } else { vec![msg(th, "&cให้ไม่ได้ (CustomItems ไม่ตอบ)", "&cCould not give it (CustomItems did not answer)")] }
+            let (Some(first), Some(second)) = (w.get(1), w.get(2)) else { return vec![msg(th, "&f/furniture give <ผู้เล่น> <ชื่อ> [จำนวน]", "&f/furniture give <player> <id> [count]")] };
+            // Also accept the original id-first order used in command files.
+            let players = server.get_all_players();
+            let player = |name: &str| players.iter().find(|p| p.get_name().eq_ignore_ascii_case(name));
+            let normal = player(first).zip(find(&st.list, second));
+            let legacy = player(second).zip(find(&st.list, first));
+            let Some((p, kind)) = normal.or(legacy) else {
+                return vec![if find(&st.list, second).is_some() || find(&st.list, first).is_some() {
+                    msg(th, "&cผู้เล่นไม่ได้ออนไลน์", "&cThat player is not online")
+                } else {
+                    msg(th, "&cไม่มีเฟอร์นิเจอร์นี้", "&cNo such furniture")
+                }];
+            };
+            let Some(count) = w.get(3).map_or("1", String::as_str).parse::<u32>().ok().filter(|n| (1..=64).contains(n)) else {
+                return vec![msg(th, "&cระบุจำนวน 1-64", "&cUse a count from 1 to 64")];
+            };
+            match c::game::exchange(p, &[], &[(&kind.item, count)], 0.0) {
+                Ok(()) => vec![msg(th, "&aให้แล้ว", "&aGiven")],
+                Err(e) => vec![format!("{P}{}", e.message(th))],
+            }
         }
-        _ => vec![msg(th, "&f/furniture list &7| &finfo &7| &freload &7| &fgive <ชื่อ> <ผู้เล่น> [จำนวน] &7| &fversion", "&f/furniture list &7| &finfo &7| &freload &7| &fgive <id> <player> [count] &7| &fversion")],
+        _ => vec![msg(th, "&f/furniture list &7| &finfo &7| &freload &7| &fgive <ผู้เล่น> <ชื่อ> [จำนวน] &7| &fversion", "&f/furniture list &7| &finfo &7| &freload &7| &fgive <player> <id> [count] &7| &fversion")],
     }
 }
 
@@ -597,10 +595,15 @@ impl Plugin for Furniture {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage furniture".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let pieces: Vec<Piece> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let pieces: Vec<Piece> = c::load_state(FILE)?;
         c::log_info(&format!("{} kind(s), {} placed{}", list.len(), pieces.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/furniture info)", notes.len()) }));
-        let placed = pieces.into_iter().map(|p| (key_of(&p), Live { piece: p, shown: None })).collect();
+        let mut placed = HashMap::with_capacity(pieces.len());
+        for piece in pieces {
+            if placed.insert(key_of(&piece), Live { piece, shown: None }).is_some() {
+                return Err(format!("{FILE} (duplicate position)"));
+            }
+        }
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, placed, boxes: HashMap::new(), seats: Vec::new(), clicks: HashMap::new(), acts: Vec::new(), ours: None, models: None, tick: 0, dirty: false });
         let cmd = Command::new(&[NS.to_owned()], "Furniture").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:admin"));

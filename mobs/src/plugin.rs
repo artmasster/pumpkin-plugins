@@ -152,24 +152,14 @@ fn leftover(entity: &Entity) -> bool {
 
 // ---- reading the owner's files ------------------------------------------------
 
-fn load() -> (Config, Vec<Arc<MobDef>>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+type Definitions = (Config, Vec<Arc<MobDef>>, Vec<Note>);
+
+fn load() -> Result<Definitions, String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("mobs").exists();
-    let _ = std::fs::create_dir_all(c::data_path("mobs"));
-    if first {
-        let _ = std::fs::write(c::data_path("mobs/example.toml"), defs::EXAMPLE_MOBS);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("mobs")).map(|dir| dir.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("mobs/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_mobs(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้ (ต้องเป็นข้อความ UTF-8)", "cannot be read (it must be UTF-8 text)")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("mobs"), defs::EXAMPLE_MOBS, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let mut mobs = defs::merge_mobs(all, &mut notes);
     let real_item = |item: &str| !ItemStack::new(item, 1).get_registry_key().ends_with("air");
     mobs.retain(|m| {
@@ -197,15 +187,34 @@ fn load() -> (Config, Vec<Arc<MobDef>>, Vec<Note>) {
             ok
         });
     }
-    (cfg, mobs.into_iter().map(Arc::new).collect(), notes)
+    Ok((cfg, mobs.into_iter().map(Arc::new).collect(), notes))
 }
 
 fn find_def(st: &State, id: &str) -> Option<Arc<MobDef>> {
     st.defs.iter().find(|d| d.id == id).cloned()
 }
 
-fn save_places(st: &State) {
-    c::save_json(SPAWNERS_FILE, &st.places.iter().map(|p| p.def.clone()).collect::<Vec<Spawner>>());
+fn places(existing: &[Place], defs: &[Arc<MobDef>], notes: &mut Vec<Note>) -> Result<Vec<Place>, String> {
+    let raw: Vec<Spawner> = match c::try_json(SPAWNERS_FILE)? {
+        Some(raw) => raw,
+        None if existing.is_empty() => Vec::new(),
+        None => return Err(SPAWNERS_FILE.to_owned()),
+    };
+    defs::validate_spawners(&raw)?;
+    let places: Vec<_> = raw.into_iter().map(|def| {
+        let next = existing.iter().find(|p| p.def == def).map_or(0, |p| p.next);
+        Place { def, next }
+    }).collect();
+    for place in &places {
+        if !defs.iter().any(|d| d.id == place.def.mob) {
+            notes.push(Note::new(SPAWNERS_FILE, format!("จุดเกิด {} ใช้ mob {} ซึ่งไม่มีแล้ว", place.def.name, place.def.mob), format!("the spawner {} is for the mob {}, which is not there any more", place.def.name, place.def.mob)));
+        }
+    }
+    Ok(places)
+}
+
+fn save_places(st: &State) -> bool {
+    c::save_json(SPAWNERS_FILE, &st.places.iter().map(|p| &p.def).collect::<Vec<_>>())
 }
 
 /// Ask the Models plugin which models it has, and say which mobs name one it does not have.
@@ -866,12 +875,32 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String], af
             }
         },
         Some("reload") => {
-            let (cfg, defs, notes) = load();
-            (st.cfg, st.defs, st.notes) = (cfg, defs, notes);
+            let (cfg, defs, mut notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            let places = match places(&st.places, &defs, &mut notes) {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            let unchanged: std::collections::HashSet<String> = places.iter()
+                .filter(|new| st.places.iter().any(|old| old.def == new.def))
+                .map(|place| place.def.name.clone()).collect();
+            (st.cfg, st.defs, st.notes, st.places) = (cfg, defs, notes, places);
+            st.queue.retain_mut(|job| {
+                if job.spawner.as_ref().is_some_and(|name| !unchanged.contains(name)) { return false; }
+                let Some(def) = st.defs.iter().find(|d| d.id == job.def.id) else { return false };
+                job.def = def.clone();
+                true
+            });
             ask_models(st);
             // Mobs in the world follow their new description; ones whose description is gone leave
             let mut gone = Vec::new();
             for live in &mut st.lives {
+                if live.spawner.as_ref().is_some_and(|name| !unchanged.contains(name)) {
+                    gone.push(live.id);
+                    continue;
+                }
                 match st.defs.iter().find(|d| d.id == live.def.id) {
                     Some(def) => {
                         live.timer = def.skills.iter().map(|s| if let Trigger::Timer(n) = s.on { st.tick + u64::from(n) } else { 0 }).collect();
@@ -935,9 +964,11 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String], af
                     drop_live(st, at, true);
                 }
             }
-            // A spawner would fill up again at once: it waits its usual time
+            st.queue.retain(|job| only.is_some_and(|name| job.def.id != *name));
+            // Only matching spawners wait their usual interval
             let tick = st.tick;
             for place in &mut st.places {
+                if only.is_some_and(|name| place.def.mob != *name) { continue; }
                 place.next = tick + u64::from(place.def.seconds) * 20;
             }
             vec![msg(th, &format!("&aเอา mob ออก {} ตัว", ids.len()), &format!("&aRemoved {} mob(s)", ids.len()))]
@@ -963,14 +994,21 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String], af
                 let def = Spawner { name: name.clone(), mob: mob.clone(), world: p.get_world().get_dimension(), x: at.0, y: at.1, z: at.2, max: n(4, 3.0, 1.0, 50.0) as u32, seconds: n(5, 30.0, 1.0, 86_400.0) as u32, radius: n(6, 4.0, 0.0, 32.0) };
                 let line = msg(th, &format!("&aตั้งจุดเกิด {name}: {mob} สูงสุด {} ตัว ทุก {} วินาที รัศมี {}", def.max, def.seconds, def.radius), &format!("&aSpawner {name}: up to {} {mob}, one every {} second(s), within {} block(s)", def.max, def.seconds, def.radius));
                 st.places.push(Place { def, next: 0 });
-                save_places(st);
+                if !save_places(st) {
+                    st.places.pop();
+                    return vec![c::save_error(th)];
+                }
                 vec![line]
             }
             Some("remove") => {
                 let Some(name) = w.get(2) else { return help(th) };
                 let Some(at) = st.places.iter().position(|p| p.def.name == *name) else { return vec![msg(th, &format!("&cไม่มีจุดเกิดชื่อ {name}"), &format!("&cThere is no spawner named {name}"))] };
-                st.places.remove(at);
-                save_places(st);
+                let removed = st.places.remove(at);
+                if !save_places(st) {
+                    st.places.insert(at, removed);
+                    return vec![c::save_error(th)];
+                }
+                st.queue.retain(|job| job.spawner.as_deref() != Some(name.as_str()));
                 // Its mobs go with it
                 let ids: Vec<i32> = st.lives.iter().filter(|l| l.spawner.as_deref() == Some(name.as_str())).map(|l| l.id).collect();
                 for id in ids {
@@ -1045,13 +1083,8 @@ impl Plugin for Mobs {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:command"), description: "Manage mobs".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, defs, mut notes) = load();
-        let places: Vec<Place> = c::load_json::<Vec<Spawner>>(SPAWNERS_FILE).unwrap_or_default().into_iter().map(|def| Place { def, next: 0 }).collect();
-        for place in &places {
-            if !defs.iter().any(|d| d.id == place.def.mob) {
-                notes.push(Note::new(SPAWNERS_FILE, format!("จุดเกิด {} ใช้ mob {} ซึ่งไม่มีแล้ว", place.def.name, place.def.mob), format!("the spawner {} is for the mob {}, which is not there any more", place.def.name, place.def.mob)));
-            }
-        }
+        let (cfg, defs, mut notes) = load()?;
+        let places = places(&[], &defs, &mut notes)?;
         c::log_info(&format!("{} mob(s), {} spawner(s){}", defs.len(), places.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/mobs info)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
             cfg,

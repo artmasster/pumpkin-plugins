@@ -90,6 +90,15 @@ impl Region {
         Region { min: add(self.min, d), max: add(self.max, d) }
     }
 
+    /// A move can touch twice the selection size. Count overlapping positions
+    /// once so every accepted move also fits a single undo.
+    pub fn move_volume(&self, delta: P) -> i64 {
+        let (x, y, z) = self.size();
+        let overlap = |width: i64, offset: i32| (width - i64::from(offset).abs()).max(0);
+        let common = overlap(x, delta.0).saturating_mul(overlap(y, delta.1)).saturating_mul(overlap(z, delta.2));
+        self.volume().saturating_add(self.volume().saturating_sub(common))
+    }
+
     pub fn contains(&self, p: P) -> bool {
         (self.min.0..=self.max.0).contains(&p.0) && (self.min.1..=self.max.1).contains(&p.1) && (self.min.2..=self.max.2).contains(&p.2)
     }
@@ -132,6 +141,28 @@ impl Region {
 
 pub fn add(p: P, d: P) -> P {
     (p.0.saturating_add(d.0), p.1.saturating_add(d.1), p.2.saturating_add(d.2))
+}
+
+/// Build a move from a complete snapshot. With -a, a skipped air cell must
+/// neither overwrite the destination nor duplicate a non-air cell moving out.
+pub fn move_writes(from: Region, delta: P, read: &[(P, u16)], skip_air: bool, fill: impl Fn(P) -> u16) -> Vec<(P, u16)> {
+    let to = from.translated(delta);
+    let mut out = Vec::with_capacity(from.move_volume(delta).min(read.len() as i64 * 2) as usize);
+    let mut gaps = std::collections::HashSet::new();
+    for &(at, state) in read {
+        let dest = add(at, delta);
+        if skip_air && state == 0 {
+            if from.contains(dest) { gaps.insert(dest); }
+        } else {
+            out.push((dest, state));
+        }
+    }
+    for &(at, state) in read {
+        if (!skip_air || state != 0) && (!to.contains(at) || gaps.contains(&at)) {
+            out.push((at, fill(at)));
+        }
+    }
+    out
 }
 
 /// `d` taken `k` times.
@@ -418,6 +449,22 @@ mod tests {
         assert_eq!(r.faces().count(), 26);
         assert_eq!(Region::new((0, 0, 0), (0, 0, 0)).faces().count(), 1);
         assert_eq!(Region::new((i32::MIN, 0, 0), (i32::MAX, 0, 0)).volume(), 1i64 << 32);
+    }
+
+    #[test]
+    fn move_bound_and_overlapping_gaps() {
+        let r = Region::new((0, 0, 0), (2, 0, 0));
+        let read = [((0, 0, 0), 0), ((1, 0, 0), 1), ((2, 0, 0), 2)];
+        let mut writes = move_writes(r, (1, 0, 0), &read, true, |_| 0);
+        writes.sort();
+        assert_eq!(writes, [((1, 0, 0), 0), ((2, 0, 0), 1), ((3, 0, 0), 2)]);
+        for d in [(1, 0, 0), (-2, 0, 0), (0, -30, 0), (0, 0, 1)] {
+            let mut v = move_writes(r, d, &read, false, |_| 7);
+            assert_eq!(v.len() as i64, r.move_volume(d));
+            v.sort();
+            v.dedup_by_key(|a| a.0);
+            assert_eq!(v.len() as i64, r.move_volume(d));
+        }
     }
 
     #[test]

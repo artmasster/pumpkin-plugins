@@ -326,20 +326,15 @@ fn work(st: &mut State, server: &Server, job: &mut Job, deadline: Instant) -> Re
                 // Done: numbers, files, the index, the items, and the picture to everyone
                 let (cols, rows) = (*cols, *rows);
                 let maps = std::mem::take(maps);
-                let ids = st.store.take_ids(maps.len());
-                for (id, bytes) in ids.iter().zip(&maps) {
-                    if !st.store.write_map(*id, bytes) {
-                        return Err("the map files could not be written (disk full?)".into());
-                    }
-                }
                 let source = match &job.order.source {
                     Source::Url(u) => u.chars().take(300).collect(),
                     Source::File(f) => format!("images/{f}"),
                 };
-                let poster = Poster { name: st.store.free_name(job.order.name.as_deref()), owner: job.order.owner.clone(), cols, rows, maps: ids.clone(), created: c::now_secs(), source };
-                if !st.store.add(poster.clone()) {
-                    return Err("the index could not be written (disk full?)".into());
-                }
+                let poster = Poster { name: st.store.free_name(job.order.name.as_deref()), owner: job.order.owner.clone(), cols, rows, maps: vec![], created: c::now_secs(), source };
+                let Some(poster) = st.store.create(poster, &maps) else {
+                    return Err("could not save the poster maps and index".into());
+                };
+                let ids = &poster.maps;
                 st.made += 1;
                 st.outbox.extend(ids.iter().copied());
                 let secs = job.started.elapsed().as_secs_f32();
@@ -600,7 +595,11 @@ impl CommandHandler for Cmd {
                     reply(no_poster(name));
                     return Ok(0);
                 };
-                st.store.remove(&poster.name);
+                if st.store.remove(&poster.name).is_none() {
+                    reply(c::save_error(th));
+                    return Ok(0);
+                }
+                st.outbox.retain(|id| !poster.maps.contains(id));
                 st.cache.retain(|(id, _)| !poster.maps.contains(id));
                 reply(msg(th, &format!("&aลบ &f{} &aแล้ว ({} แผ่น) &7แผนที่ที่แจกไปแล้วจะว่างเปล่าเมื่อผู้เล่นเข้าเซิร์ฟใหม่", poster.name, poster.maps.len()), &format!("&aDeleted &f{} &a({} maps) &7maps already handed out go blank when players rejoin", poster.name, poster.maps.len())));
             }
@@ -613,7 +612,15 @@ impl CommandHandler for Cmd {
                     reply(no_poster(old));
                     return Ok(0);
                 };
-                reply(if st.store.rename(&poster.name, &new) { msg(th, &format!("&aเปลี่ยนชื่อเป็น &f{new} &aแล้ว"), &format!("&aRenamed to &f{new}")) } else { msg(th, "&cชื่อใหม่ใช้ไม่ได้หรือมีอยู่แล้ว &7(a-z 0-9 _ - ไม่เกิน 32 ตัว)", "&cThe new name is taken or not allowed &7(a-z 0-9 _ -, at most 32)") });
+                if !cfg::valid_name(&new) || st.store.find(&new).is_some() {
+                    reply(msg(th, "&cชื่อใหม่ใช้ไม่ได้หรือมีอยู่แล้ว &7(a-z 0-9 _ - ไม่เกิน 32 ตัว)", "&cThe new name is taken or not allowed &7(a-z 0-9 _ -, at most 32)"));
+                    return Ok(0);
+                }
+                if !st.store.rename(&poster.name, &new) {
+                    reply(c::save_error(th));
+                    return Ok(0);
+                }
+                reply(msg(th, &format!("&aเปลี่ยนชื่อเป็น &f{new} &aแล้ว"), &format!("&aRenamed to &f{new}")));
             }
             "info" | "version" => {
                 let job = match &st.job {
@@ -627,7 +634,8 @@ impl CommandHandler for Cmd {
                 reply(msg(th, &format!("&fImageMap {VERSION} &7· รูป {} รายการ {} แผ่น (สูงสุด {}) · ทำไปแล้ว {} · ส่งให้ผู้เล่น {} ครั้ง · งาน: {job} · คิว {} · tick ที่ใช้นานสุด {:.1} ms", st.store.posters.len(), st.store.total_maps(), st.cfg.max_maps, st.made, st.sent, st.queue.len(), st.slowest.as_secs_f64() * 1000.0), &format!("&fImageMap {VERSION} &7· {} pictures, {} maps (at most {}) · {} made · {} sent to players · job: {job} · {} queued · longest tick {:.1} ms", st.store.posters.len(), st.store.total_maps(), st.cfg.max_maps, st.made, st.sent, st.queue.len(), st.slowest.as_secs_f64() * 1000.0)));
             }
             "reload" if admin => {
-                st.cfg = load();
+                let Some(cfg) = c::reload_or_reply::<Config>(&sender, th) else { return Ok(0) };
+                st.cfg = cfg.cleaned();
                 reply(msg(st.cfg.language != "en", "&aโหลดไฟล์ตั้งค่าใหม่แล้ว", "&aConfiguration reloaded"));
             }
             _ => help(th, can_create, admin).into_iter().for_each(reply),
@@ -658,7 +666,7 @@ impl Plugin for ImageMap {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let cfg = load();
-        let store = Store::open(&c::data_path(""), cfg.first_map_id);
+        let store = Store::open(&c::data_path(""), cfg.first_map_id)?;
         // Where the owner uploads pictures for `/imagemap file`
         let _ = std::fs::create_dir_all(store.images_dir());
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, store, job: None, queue: VecDeque::new(), outbox: VecDeque::new(), sender: None, tick: 0, burst_at: None, round: 0, cache: VecDeque::new(), cooldown: HashMap::new(), made: 0, sent: 0, slowest: Duration::ZERO });

@@ -34,6 +34,7 @@ struct State {
     /// second look at one line, not a new one.
     passed: HashMap<String, (Instant, String)>,
     start: Instant,
+    last_cleanup: u64,
     after: Vec<String>,
     stopped: u64,
 }
@@ -52,14 +53,10 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Vec<String>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
-    let path = c::data_path(WORDS_FILE);
-    if !path.exists() {
-        let _ = std::fs::write(&path, defs::WORDS);
-    }
-    let words = std::fs::read_to_string(&path).map(|t| defs::read_words(&t)).unwrap_or_default();
-    (cfg, words)
+fn load() -> Result<(Config, Vec<String>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
+    let text = c::files::read_or_create_text(&c::data_path(WORDS_FILE), defs::WORDS)?;
+    Ok((cfg, defs::read_words(&text)))
 }
 
 fn why_text(th: bool, why: Why) -> String {
@@ -74,19 +71,10 @@ fn why_text(th: bool, why: Why) -> String {
 
 /// Check a chat line. `Err(notice)` = stopped, with what to tell the player.
 fn check(st: &mut State, key: &str, name: &str, line: &str, staff: bool) -> Result<String, String> {
-    if let Some((at, text)) = st.passed.get(key)
-        && at.elapsed().as_secs_f64() < 1.0
-        && text == line
-    {
-        return Ok(line.to_owned());
-    }
     let now = st.start.elapsed().as_secs_f64();
     let mem = st.memories.entry(key.to_owned()).or_default();
     match defs::check(&st.cfg, &st.words, mem, line, now, staff) {
-        Verdict::Send(text) => {
-            st.passed.insert(key.to_owned(), (Instant::now(), text.clone()));
-            Ok(text)
-        }
+        Verdict::Send(text) => Ok(text),
         Verdict::Stop(why) => {
             st.stopped += 1;
             if matches!(why, Why::BadWords | Why::Advert) {
@@ -114,8 +102,13 @@ impl EventHandler<PlayerChatEvent> for OnChat {
         }
         let Some(mut guard) = try_lock() else { return e };
         let Some(st) = guard.as_mut() else { return e };
-        match check(st, &c::game::key(&e.player), &e.player.get_name(), &e.message, staff(&e.player)) {
-            Ok(text) => e.message = text,
+        let key = c::game::key(&e.player);
+        st.passed.remove(&key);
+        match check(st, &key, &e.player.get_name(), &e.message, staff(&e.player)) {
+            Ok(text) => {
+                st.passed.insert(key, (Instant::now(), text.clone()));
+                e.message = text;
+            }
             Err(notice) => {
                 c::tell(&e.player, &notice);
                 e.cancelled = true;
@@ -155,8 +148,11 @@ fn on_tick(server: Server) {
     let jobs = {
         let Some(mut guard) = try_lock() else { return };
         let Some(st) = guard.as_mut() else { return };
-        if st.passed.len() > 500 {
-            st.passed.retain(|_, (at, _)| at.elapsed().as_secs() < 5);
+        let now = st.start.elapsed().as_secs();
+        if now >= st.last_cleanup + 60 {
+            st.last_cleanup = now;
+            st.passed.retain(|_, (at, _)| at.elapsed().as_secs() < 1);
+            st.memories.retain(|_, mem| mem.relevant(&st.cfg, now as f64));
         }
         std::mem::take(&mut st.after)
     };
@@ -175,7 +171,14 @@ impl CommandHandler for Cmd {
             let th = st.cfg.thai();
             match w.first().map(String::as_str) {
                 Some("reload") => {
-                    (st.cfg, st.words) = load();
+                    (st.cfg, st.words) = match load() {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            c::reply(&sender, &c::reload_error(th, &e));
+                            return Ok(0);
+                        }
+                    };
+                    st.passed.clear();
                     vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: คำต้องห้าม {} คำ", st.words.len()), &format!("&aRead again: {} word(s)", st.words.len()))]
                 }
                 Some("test") => {
@@ -219,9 +222,9 @@ impl Plugin for ChatGuard {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage the chat filter".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:bypass"), description: "Not slowed or stopped for adverts (bad words still count)".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, words) = load();
+        let (cfg, words) = load()?;
         c::log_info(&format!("{} word(s)", words.len()));
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, words, memories: HashMap::new(), passed: HashMap::new(), start: Instant::now(), after: Vec::new(), stopped: 0 });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, words, memories: HashMap::new(), passed: HashMap::new(), start: Instant::now(), last_cleanup: 0, after: Vec::new(), stopped: 0 });
         let cmd = Command::new(&[NS.to_owned()], "ChatGuard").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:admin"));
         context.register_event_handler(OnChat, EventPriority::High, true)?;
@@ -239,7 +242,7 @@ impl Plugin for ChatGuard {
     /// Basics (or any plugin that sends chat itself): `{"kind":"check","player":<uuid hex>,
     /// "name","message","staff":bool}` answers `{"ok":true,"send":true,"message":<the line to
     /// send>}` or `{"ok":true,"send":false,"notice":<what to tell the player>}`.
-    fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
+    fn handle_ipc_message(&self, sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
         let v: serde_json::Value = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         if v.get("kind").and_then(serde_json::Value::as_str) != Some("check") {
             return Err("unknown kind".into());
@@ -249,7 +252,17 @@ impl Plugin for ChatGuard {
         let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
         let key = text("player").replace('-', "").to_ascii_lowercase();
         let staff = v.get("staff").and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let answer = match check(st, &key, &text("name"), &text("message"), staff) {
+        let message = text("message");
+        // Only Basics may consume the pass from the matching event, and only once.
+        // Two independent packets or two IPC requests always go through the spam filter.
+        let result = if sender == "basics" && st.passed.remove(&key)
+            .is_some_and(|(at, line)| at.elapsed().as_secs() < 1 && line == message)
+        {
+            Ok(message)
+        } else {
+            check(st, &key, &text("name"), &message, staff)
+        };
+        let answer = match result {
             Ok(line) => serde_json::json!({ "ok": true, "send": true, "message": line }),
             Err(notice) => serde_json::json!({ "ok": true, "send": false, "notice": notice }),
         };

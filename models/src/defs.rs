@@ -214,6 +214,19 @@ pub struct Placed {
     pub name: String,
 }
 
+/// Placed IDs address models in commands and IPC. Reject an ambiguous list
+/// before any existing instance or file is changed.
+pub fn valid_placements(list: &[Placed]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    list.iter().all(|p| {
+        (1..=i32::MAX as u32).contains(&p.id)
+            && ids.insert(p.id)
+            && [p.x, p.y, p.z].iter().all(|x| x.is_finite() && x.abs() <= 30_000_000.0)
+            && p.yaw.is_finite()
+            && (0.01..=100.0).contains(&p.scale)
+    })
+}
+
 fn one() -> f32 {
     1.0
 }
@@ -304,6 +317,10 @@ mod tests {
         assert_eq!((s.ride_lift, s.hitbox), (Some(-0.9), Some((1.0, 2.0))));
 
         let p: Placed = serde_json::from_str(r#"{"id":3,"model":"dragon","world":"minecraft:overworld","x":1.5,"y":64.0,"z":-2.5,"yaw":90.0}"#).unwrap();
+        assert!(valid_placements(std::slice::from_ref(&p)));
+        assert!(!valid_placements(&[p.clone(), p.clone()]));
+        assert!(!valid_placements(&[Placed { id: u32::MAX, ..p.clone() }]));
+        assert!(!valid_placements(&[Placed { scale: f32::NAN, ..p.clone() }]));
         assert_eq!((p.scale, p.animation.as_deref(), p.commands.len(), p.name.as_str()), (1.0, None, 0, ""));
         // A name is only written when there is one
         assert!(!serde_json::to_string(&p).unwrap().contains("name"));

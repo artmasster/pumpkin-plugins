@@ -100,26 +100,14 @@ fn find<'a>(list: &'a [Crate], id: &str) -> Option<&'a Crate> {
     list.iter().find(|c| c.id == id)
 }
 
-fn load() -> (Config, Vec<Crate>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Crate>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("crates").exists();
-    let _ = std::fs::create_dir_all(c::data_path("crates"));
-    if first {
-        let _ = std::fs::write(c::data_path("crates/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("crates")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("crates/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_crates(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("crates"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_crates(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 // ---- items -------------------------------------------------------------------------
@@ -236,23 +224,12 @@ fn hide_all(st: &mut State) {
 
 // ---- opening -----------------------------------------------------------------------
 
-fn give_reward(st: &mut State, server: &Server, p: &Player, cr: &Crate, at: usize) {
+/// The key and its reward were already exchanged when the spin began.
+/// Closing a window, reconnecting, or reloading cannot repeat the transfer.
+fn announce(st: &State, server: &Server, p: &Player, cr: &Crate, at: usize) {
     let th = st.cfg.thai();
-    let Some(r) = cr.rewards.get(at).cloned() else { return };
+    let Some(r) = cr.rewards.get(at) else { return };
     let name = p.get_name();
-    if r.give
-        && let Some(item) = &r.item
-        && !c::game::give_item(p, item, r.count)
-    {
-        c::tell(p, &msg(th, &format!("&cให้ {} ไม่ได้ (CustomItems ไม่ตอบ) แจ้งแอดมิน", r.name), &format!("&cCould not give {} (CustomItems did not answer): tell an admin", r.name)));
-        c::log_info(&format!("could not give {item} x{} to {name} from crate {}", r.count, cr.id));
-    }
-    if r.money > 0.0 && c::game::money::deposit(&name, r.money).is_none() {
-        c::log_info(&format!("could not pay {} to {name} from crate {} (Basics did not answer)", r.money, cr.id));
-    }
-    for cmd in &r.commands {
-        st.after.push(After::Console(cmd.replace("{player}", &name)));
-    }
     c::tell(p, &msg(th, &format!("&fได้รับ {}", r.name), &format!("&fYou got {}", r.name)));
     p.play_custom_sound("minecraft:entity.player.levelup", SoundCategory::Players, 0.6, 1.2);
     if r.broadcast {
@@ -271,7 +248,7 @@ fn finish(st: &mut State, server: &Server, player: &str) {
     spin.done = true;
     let Some(cr) = find(&st.list, &spin.crate_id).cloned() else { return };
     if let Some(p) = c::game::online(server, player) {
-        give_reward(st, server, &p, &cr, spin.reward);
+        announce(st, server, &p, &cr, spin.reward);
     }
 }
 
@@ -297,28 +274,37 @@ fn open(st: &mut State, server: &Server, p: &Player, key: &Key) {
         c::action_bar(p, &msg(th, &format!("&cต้องถือกุญแจของ {} &cก่อน (คลิกซ้ายเพื่อดูรางวัล)", cr.name), &format!("&cHold a key to {} &cfirst (left click to see the rewards)", cr.name)));
         return;
     }
-    if c::game::empty_slots(p) == 0 {
-        c::action_bar(p, &msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first"));
+    let Some(reward) = cr.draw(defs::next_random(&mut st.random)) else { return };
+    let Some(r) = cr.rewards.get(reward) else { return };
+    // Spend the key in the same call as the reward. Its slot can hold
+    // the prize and a failed delivery restores the original stack.
+    let Some(original) = held else { return };
+    let inv = p.get_inventory();
+    let count = original.get_count();
+    if count == 0 { return; }
+    if count > 1 {
+        let Some(rest) = inv.get_item_in_hand(Hand::Right) else { return };
+        rest.set_count(count - 1);
+        inv.set_item_in_hand(Hand::Right, Some(rest));
+    } else {
+        inv.set_item_in_hand(Hand::Right, None);
+    }
+    let item = r.item.as_deref().filter(|_| r.give).map(|id| (id, r.count));
+    if let Err(e) = c::game::exchange(p, &[], item.as_slice(), r.money) {
+        inv.set_item_in_hand(Hand::Right, Some(original));
+        c::tell(p, &format!("{P}{}", e.message(th)));
         return;
     }
-    let Some(reward) = cr.draw(defs::next_random(&mut st.random)) else { return };
-    // The key goes first, so a key is never used twice
-    let inv = p.get_inventory();
-    if let Some(stack) = inv.get_item_in_hand(Hand::Right) {
-        let n = stack.get_count();
-        if n > 1 {
-            stack.set_count(n - 1);
-            inv.set_item_in_hand(Hand::Right, Some(stack));
-        } else {
-            inv.set_item_in_hand(Hand::Right, None);
-        }
+    let name = p.get_name();
+    for cmd in &r.commands {
+        st.after.push(After::Console(cmd.replace("{player}", &name)));
     }
     if let Some(id) = st.models.get(key) {
         let _ = c::ipc("models", &serde_json::json!({ "kind": "play", "id": id, "animation": cr.open_animation, "mode": "once" }));
     }
     let steps = defs::spin_steps(st.cfg.spin_ticks);
     if steps.is_empty() {
-        give_reward(st, server, p, &cr, reward);
+        announce(st, server, p, &cr, reward);
         return;
     }
     // The strip ends with the reward in the middle slot at the last step
@@ -497,7 +483,7 @@ impl EventHandler<PlayerLeaveEvent> for OnLeave {
                 && !spin.done
                 && let Some(cr) = find(&st.list, &spin.crate_id).cloned()
             {
-                give_reward(st, &server, &e.player, &cr, spin.reward);
+                announce(st, &server, &e.player, &cr, spin.reward);
             }
         }
         e
@@ -534,7 +520,13 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("reload") => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
+            for player in st.spins.keys().cloned().collect::<Vec<_>>() {
+                finish(st, server, &player);
+            }
             hide_all(st);
             (st.cfg, st.list, st.notes) = (cfg, list, notes);
             let mut out = vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} กล่อง", st.list.len()), &format!("&aRead again: {} crate(s)", st.list.len()))];
@@ -547,19 +539,27 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             let Some(p) = &me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cIn game only")] };
             let Some(id) = w.get(1).filter(|id| find(&st.list, id).is_some()).cloned() else { return vec![msg(th, "&cไม่มีกล่องนี้", "&cNo such crate")] };
             let Some(key) = target_block(p) else { return vec![msg(th, "&cมองที่บล็อกก่อน", "&cLook at a block first")] };
-            st.places.retain(|pl| key_of(pl) != key);
+            let mut places = st.places.clone();
+            places.retain(|pl| key_of(pl) != key);
+            places.push(Place { crate_id: id.clone(), world: key.0.clone(), x: key.1, y: key.2, z: key.3 });
+            if !c::save_json(FILE, &places) {
+                return vec![c::save_error(th)];
+            }
             hide(st, &key);
-            st.places.push(Place { crate_id: id.clone(), world: key.0.clone(), x: key.1, y: key.2, z: key.3 });
-            c::save_json(FILE, &st.places);
+            st.places = places;
             vec![msg(th, &format!("&aบล็อกนี้เป็นกล่อง {id} แล้ว"), &format!("&aThis block is crate {id} now"))]
         }
         Some("unset") => {
             let Some(p) = &me else { return vec![msg(th, "&cใช้ได้ในเกมเท่านั้น", "&cIn game only")] };
             let Some(key) = target_block(p) else { return vec![msg(th, "&cมองที่บล็อกก่อน", "&cLook at a block first")] };
             let before = st.places.len();
-            st.places.retain(|pl| key_of(pl) != key);
+            let mut places = st.places.clone();
+            places.retain(|pl| key_of(pl) != key);
+            if !c::save_json(FILE, &places) {
+                return vec![c::save_error(th)];
+            }
             hide(st, &key);
-            c::save_json(FILE, &st.places);
+            st.places = places;
             if st.places.len() < before { vec![msg(th, "&aเอาออกแล้ว", "&aRemoved")] } else { vec![msg(th, "&7บล็อกนี้ไม่ใช่กล่อง", "&7This block is no crate")] }
         }
         Some("key") => {
@@ -567,15 +567,16 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             let Some(cr) = find(&st.list, id) else { return vec![msg(th, "&cไม่มีกล่องนี้", "&cNo such crate")] };
             let count = w.get(3).and_then(|n| n.parse::<u32>().ok()).unwrap_or(1).clamp(1, 640);
             let Some(p) = server.get_all_players().into_iter().find(|p| p.get_name().eq_ignore_ascii_case(name)) else { return vec![msg(th, "&cผู้เล่นไม่ได้ออนไลน์", "&cThat player is not online")] };
-            let mut left = count;
-            while left > 0 {
-                let n = left.min(64);
-                if !c::game::give_stack(&p, key_stack(cr, n as u8, th)) {
-                    break;
-                }
-                left -= n;
+            let sample = key_stack(cr, 1, th);
+            if c::game::is_empty_stack(&sample) {
+                return vec![msg(th, "&cไอเท็มกุญแจไม่ถูกต้อง", "&cInvalid key item")];
             }
-            c::tell(&p, &msg(th, &format!("&aได้กุญแจ {} x{}", cr.name, count - left), &format!("&aYou got {} key(s) x{}", cr.name, count - left)));
+            let left = c::game::fill_stacks(&p, count, sample.get_max_count().max(1), true,
+                |s| c::game::string_data(s, NS, "key").as_deref() == Some(cr.id.as_str()),
+                |n| key_stack(cr, n, th));
+            if left < count {
+                c::tell(&p, &msg(th, &format!("&aได้กุญแจ {} x{}", cr.name, count - left), &format!("&aYou got {} key(s) x{}", cr.name, count - left)));
+            }
             if left > 0 {
                 vec![msg(th, &format!("&6ให้ได้ {} จาก {} (กระเป๋าเต็ม)", count - left, count), &format!("&6Gave {} of {} (inventory full)", count - left, count))]
             } else {
@@ -635,8 +636,8 @@ impl Plugin for Crates {
     fn on_load(&self, context: Context) -> Result<(), String> {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage crates and give keys".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let places: Vec<Place> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let places: Vec<Place> = c::load_state(FILE)?;
         c::log_info(&format!("{} crate(s), {} placed{}", list.len(), places.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/crates info)", notes.len()) }));
         let random = c::now_secs().wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {

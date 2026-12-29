@@ -76,26 +76,14 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Vec<Quest>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Quest>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("quests").exists();
-    let _ = std::fs::create_dir_all(c::data_path("quests"));
-    if first {
-        let _ = std::fs::write(c::data_path("quests/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("quests")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("quests/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_quests(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("quests"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_quests(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 fn find<'a>(list: &'a [Quest], id: &str) -> Option<&'a Quest> {
@@ -169,32 +157,7 @@ fn take(st: &mut State, p: &Player, id: &str) -> String {
 
 /// How many of an item a player carries (plain items of the game, or CustomItems by id).
 fn carried(p: &Player, item: &str) -> u32 {
-    (0u8..36).filter_map(|s| p.get_inventory_item(s)).filter(|s| is_item(s, item)).map(|s| u32::from(s.get_count())).sum()
-}
-
-fn is_item(stack: &pumpkin_plugin_api::ItemStack, item: &str) -> bool {
-    match item.strip_prefix("minecraft:") {
-        Some(_) => c::game::kind_of(stack) == item && c::game::customitem_of(stack).is_none(),
-        None => c::game::customitem_of(stack).as_deref() == Some(item),
-    }
-}
-
-fn take_items(p: &Player, item: &str, mut n: u32) {
-    for slot in 0u8..36 {
-        if n == 0 {
-            return;
-        }
-        let Some(stack) = p.get_inventory_item(slot).filter(|s| is_item(s, item)) else { continue };
-        let have = u32::from(stack.get_count());
-        if have <= n {
-            p.set_inventory_item(slot, None);
-            n -= have;
-        } else {
-            stack.set_count((have - n) as u8);
-            p.set_inventory_item(slot, Some(stack));
-            n = 0;
-        }
-    }
+    (0u8..36).filter_map(|s| p.get_inventory_item(s)).filter(|s| c::game::matches_material(s, item)).map(|s| u32::from(s.get_count())).sum()
 }
 
 /// Hand a quest in. False (and the player is told why) when it is not done yet.
@@ -206,31 +169,15 @@ fn hand_in(st: &mut State, p: &Player, id: &str) -> bool {
     if !defs::ready(&q, &counts) {
         return false;
     }
-    for g in q.goals.iter().filter(|g| g.kind == "bring") {
-        let have = carried(p, &g.target);
-        if have < g.count {
-            c::tell(p, &msg(th, &format!("&cยังขาด {} อีก {}", g.target.trim_start_matches("minecraft:"), g.count - have), &format!("&cYou still need {} more {}", g.count - have, g.target.trim_start_matches("minecraft:"))));
-            return false;
-        }
-    }
-    let items = q.rewards.iter().filter(|r| r.item.is_some()).count();
-    if items > c::game::empty_slots(p) {
-        c::tell(p, &msg(th, &format!("&cต้องมีช่องว่างในกระเป๋า {items} ช่องเพื่อรับรางวัล"), &format!("&cMake room for {items} reward item(s) first")));
+    let costs: Vec<_> = q.goals.iter().filter(|g| g.kind == "bring").map(|g| (g.target.as_str(), g.count)).collect();
+    let items: Vec<_> = q.rewards.iter().filter_map(|r| r.item.as_deref().map(|id| (id, r.count))).collect();
+    let money = q.rewards.iter().map(|r| r.money).sum();
+    if let Err(error) = c::game::exchange(p, &costs, &items, money) {
+        c::tell(p, &format!("{P}{}", error.message(th)));
         return false;
-    }
-    for g in q.goals.iter().filter(|g| g.kind == "bring") {
-        take_items(p, &g.target, g.count);
     }
     let name = p.get_name();
     for r in &q.rewards {
-        if let Some(item) = &r.item
-            && !c::game::give_item(p, item, r.count)
-        {
-            c::log_info(&format!("could not give {item} x{} to {name} for quest {} (CustomItems did not answer)", r.count, q.id));
-        }
-        if r.money > 0.0 && c::game::money::deposit(&name, r.money).is_none() {
-            c::log_info(&format!("could not pay {} to {name} for quest {} (Basics did not answer)", r.money, q.id));
-        }
         st.after.extend(r.commands.iter().map(|cmd| cmd.replace("{player}", &name)));
     }
     if let Some(j) = st.journals.get_mut(&me) {
@@ -238,7 +185,7 @@ fn hand_in(st: &mut State, p: &Player, id: &str) -> bool {
         j.done.insert(id.to_owned(), c::now_secs());
     }
     st.handed.insert((me.clone(), id.to_owned()));
-    st.dirty = true;
+    st.dirty = !c::save_json(FILE, &st.journals);
     c::tell(p, &msg(th, &format!("&aเควสต์ {} &aสำเร็จ!", q.name), &format!("&aQuest complete: {}", q.name)));
     for r in q.rewards.iter().filter_map(|r| r.text.as_ref()) {
         c::tell(p, &format!("&8- &f{r}"));
@@ -489,7 +436,10 @@ fn run(st: &mut State, sender: &CommandSender, server: &Server, w: &[String]) ->
             out
         }
         Some("reload") if admin => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             (st.cfg, st.list, st.notes) = (cfg, list, notes);
             let mut out = vec![msg(st.cfg.thai(), &format!("&aอ่านใหม่แล้ว: {} เควสต์", st.list.len()), &format!("&aRead again: {} quest(s)", st.list.len()))];
             out.extend(st.notes.iter().take(20).map(|n| format!("&6! &7{}", n.text(th))));
@@ -575,8 +525,8 @@ impl Plugin for Quests {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Do quests".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage quests".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let journals: HashMap<String, Journal> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let journals: HashMap<String, Journal> = c::load_state(FILE)?;
         c::log_info(&format!("{} quest(s){}", list.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/quests reload)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, journals, offers: HashMap::new(), kills: Kills::default(), acts: Vec::new(), after: Vec::new(), wins: HashSet::new(), handed: HashSet::new(), tick: 0, dirty: false });
         let cmd = Command::new(&[NS.to_owned(), "quest".to_owned()], "Quests").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));

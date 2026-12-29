@@ -301,11 +301,8 @@ pub(crate) fn tick(st: &mut State, server: &Server) {
 // ---- shop -------------------------------------------------------------------
 
 /// Read shop.toml (written with examples the first time) and drop what cannot be used.
-pub(crate) fn load_shop(lang: &str) -> store::Shop {
-    if !c::data_path("shop.toml").exists() {
-        c::save_config("shop.toml", &store::Shop::sample(lang != "en"));
-    }
-    let mut shop: store::Shop = c::load_config("shop.toml");
+pub(crate) fn load_shop(lang: &str) -> Result<store::Shop, String> {
+    let mut shop = c::files::read_config(&c::data_path("shop.toml"), || store::Shop::sample(lang != "en"))?;
     let mut notes = shop.clean();
     shop.items.retain(|i| {
         let known = !is_empty(&ItemStack::new(&i.item, 1));
@@ -317,7 +314,7 @@ pub(crate) fn load_shop(lang: &str) -> store::Shop {
     for n in notes {
         c::log_info(&format!("shop.toml: {n}"));
     }
-    shop
+    Ok(shop)
 }
 
 fn money(st: &State, v: f64) -> String {
@@ -400,44 +397,17 @@ pub(crate) fn open_shop(st: &mut State, server: &Server, p: &Player, cat: Option
     Vec::new()
 }
 
-/// Put `count` plain items into the main inventory: existing plain stacks first, then empty slots.
-/// Nothing is given when not all of it fits.
-fn give_plain(p: &Player, id: &str, count: u32, max: u32) -> bool {
+/// Reserve slots first. The inventory changes only once the balance is saved.
+fn plan_buy(p: &Player, id: &str, count: u32, max: u32) -> Option<Vec<(usize, u8)>> {
+    use c::inventory::Slot;
     let want = short(id);
-    let mut plan: Vec<(u8, u32, bool)> = Vec::new();
-    let mut left = count;
-    let mut empty_slots = Vec::new();
-    for slot in 0u8..36 {
-        if left == 0 {
-            break;
-        }
-        match some(p.get_inventory_item(slot)) {
-            None => empty_slots.push(slot),
-            Some(s) => {
-                let have = u32::from(s.get_count());
-                if short(&s.get_registry_key()) == want && have < max && plain(&s) {
-                    let add = left.min(max - have);
-                    plan.push((slot, have + add, false));
-                    left -= add;
-                }
-            }
-        }
-    }
-    for slot in empty_slots {
-        if left == 0 {
-            break;
-        }
-        let add = left.min(max);
-        plan.push((slot, add, true));
-        left -= add;
-    }
-    if left > 0 {
-        return false;
-    }
-    for (slot, n, _) in plan {
-        p.set_inventory_item(slot, Some(ItemStack::new(id, n as u8)));
-    }
-    true
+    let slots: Vec<_> = (0u8..36).map(|slot| match some(p.get_inventory_item(slot)) {
+        None => Slot::Empty,
+        Some(s) if short(&s.get_registry_key()) == want && plain(&s) => Slot::Matching(s.get_count()),
+        _ => Slot::Other,
+    }).collect();
+    let (plan, left) = c::inventory::fill(&slots, max as u8, count, false);
+    (left == 0).then_some(plan)
 }
 
 /// Plain stacks of an item in the main inventory: (slot, count).
@@ -465,11 +435,15 @@ fn trade(st: &mut State, p: &Player, item: &store::ShopItem, click: &ClickType) 
                 Err(ShopError::NoMoney) => say("no_money", &[("money", money(st, balance))]),
                 Err(_) => say("shop_no_buy", &[("item", label)]),
                 Ok((total, new)) => {
-                    if !give_plain(p, &item.item, count, max) {
+                    let Some(plan) = plan_buy(p, &item.item, count, max) else {
                         return say("shop_full", &[]);
+                    };
+                    if !st.commit_balance(&k, new, None) {
+                        return c::tell(p, &c::save_error(l != "en"));
                     }
-                    st.data(p).balance = new;
-                    st.save(&k);
+                    for (slot, n) in plan {
+                        p.set_inventory_item(slot as u8, Some(ItemStack::new(&item.item, n)));
+                    }
                     say("shop_bought", &[("item", label), ("count", count.to_string()), ("money", money(st, total)), ("balance", money(st, new))]);
                 }
             }
@@ -488,6 +462,9 @@ fn trade(st: &mut State, p: &Player, item: &store::ShopItem, click: &ClickType) 
                 Err(ShopError::TooRich) => say("shop_rich", &[]),
                 Err(_) => say("shop_no_sell", &[("item", label)]),
                 Ok((total, new)) => {
+                    if !st.commit_balance(&k, new, None) {
+                        return c::tell(p, &c::save_error(l != "en"));
+                    }
                     let mut left = count;
                     for (slot, n) in stacks {
                         if left == 0 {
@@ -497,8 +474,6 @@ fn trade(st: &mut State, p: &Player, item: &store::ShopItem, click: &ClickType) 
                         left -= take;
                         p.set_inventory_item(slot, (n > take).then(|| ItemStack::new(&item.item, (n - take) as u8)));
                     }
-                    st.data(p).balance = new;
-                    st.save(&k);
                     say("sold", &[("count", count.to_string()), ("money", money(st, total)), ("balance", money(st, new))]);
                 }
             }

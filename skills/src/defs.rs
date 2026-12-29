@@ -134,6 +134,10 @@ pub fn parse_skills(file: &str, text: &str, out: &mut Vec<Note>) -> Vec<Skill> {
             return Vec::new();
         }
     };
+    from_table(file, table, out)
+}
+
+pub fn from_table(file: &str, table: toml::Table, out: &mut Vec<Note>) -> Vec<Skill> {
     let mut list = Vec::new();
     for (id, v) in &table {
         let place = format!("{file} [{id}]");

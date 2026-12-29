@@ -2,7 +2,7 @@
 
 /// Longest text that is looked at; a longer one comes back as it is.
 pub const MAX_TEXT: usize = 8192;
-/// Placeholders filled in one text; the rest stay as written.
+/// Lookups attempted in one text, including missing names. The rest stay as written.
 pub const MAX_TOKENS: usize = 64;
 /// Longest `id_params` between the percent signs.
 pub const MAX_TOKEN: usize = 120;
@@ -33,20 +33,25 @@ pub fn expand(text: &str, lookup: &mut dyn FnMut(&str, &str) -> Option<String>) 
     }
     let mut out = String::with_capacity(text.len() + 32);
     let mut rest = text;
-    let mut filled = 0;
+    let mut attempts = 0;
     while let Some(open) = rest.find('%') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
         let Some(close) = after.find('%') else {
             out.push_str(&rest[open..]);
-            return out;
+            return if out.len() <= MAX_TEXT { out } else { text.to_owned() };
         };
         let token = &after[..close];
-        let value = if filled < MAX_TOKENS { split(token).and_then(|(id, params)| lookup(&id, params)) } else { None };
+        let value = if attempts < MAX_TOKENS {
+            split(token).and_then(|(id, params)| {
+                attempts += 1;
+                lookup(&id, params)
+            })
+        } else { None };
         match value {
             Some(v) => {
+                if out.len() + v.len() > MAX_TEXT { return text.to_owned(); }
                 out.push_str(&v);
-                filled += 1;
                 rest = &after[close + 1..];
             }
             // Not ours: the first sign is plain text, and the second may open the next one
@@ -57,12 +62,12 @@ pub fn expand(text: &str, lookup: &mut dyn FnMut(&str, &str) -> Option<String>) 
         }
     }
     out.push_str(rest);
-    out
+    if out.len() <= MAX_TEXT { out } else { text.to_owned() }
 }
 
 /// `{player_name}` → `%player_name%` (PlaceholderAPI's bracket form), for texts that are already full of percent signs.
 pub fn brackets(text: &str) -> String {
-    if !text.contains('{') {
+    if text.len() > MAX_TEXT || !text.contains('{') {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
@@ -198,7 +203,11 @@ mod tests {
             calls += 1;
             None
         });
-        assert_eq!(calls, 500, "an unknown one is asked about once, not once per later sign");
+        assert_eq!(calls, MAX_TOKENS, "missing names have a bounded cost too");
+        let large = "ก".repeat(MAX_TEXT);
+        assert_eq!(expand("%a_b%", &mut |_, _| Some(large.clone())), "%a_b%");
+        let long = format!("{{player_name}}{large}");
+        assert_eq!(brackets(&long), long);
     }
 
     #[test]

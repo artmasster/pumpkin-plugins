@@ -109,7 +109,6 @@ pub fn clean_name(name: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Book {
     pub clans: Vec<Clan>,
 }
@@ -128,6 +127,22 @@ pub enum Problem {
 }
 
 impl Book {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut tags = std::collections::HashSet::new();
+        let mut members = std::collections::HashSet::new();
+        for clan in &self.clans {
+            if !valid_tag(&clan.tag) || !tags.insert(clan.tag.to_ascii_lowercase()) {
+                return Err("clans.json has an invalid or duplicate tag".into());
+            }
+            if clan.members.iter().filter(|m| m.rank == Rank::Leader).count() != 1
+                || clan.members.iter().any(|m| m.key.is_empty() || !members.insert(&m.key))
+            {
+                return Err(format!("clans.json has conflicting membership or leadership for {}", clan.tag));
+            }
+        }
+        Ok(())
+    }
+
     pub fn of(&self, key: &str) -> Option<&Clan> {
         self.clans.iter().find(|c| c.member(key).is_some())
     }
@@ -225,7 +240,7 @@ impl Book {
 /// One line of clan chat.
 pub fn chat_line(cfg: &Config, tag: &str, player: &str, message: &str) -> String {
     // What a player writes keeps no colour codes
-    let said: String = message.chars().filter(|c| !c.is_control()).take(256).collect::<String>().replace('&', "＆");
+    let said: String = message.chars().filter(|c| !c.is_control()).take(256).collect::<String>().replace('&', "＆").replace('§', "");
     cfg.chat_format.replace("{tag}", tag).replace("{player}", player).replace("{message}", &said)
 }
 
@@ -241,6 +256,23 @@ mod tests {
         assert!(!valid_tag("a-b"));
         assert_eq!(clean_name(" &cRed  Team "), Some("cRed  Team".into()));
         assert_eq!(clean_name("  "), None);
+    }
+
+    #[test]
+    fn saved_clans_have_distinct_members_and_a_single_leader() {
+        let mut b = Book::default();
+        b.create("AB", "First", "a", "A", 1).unwrap();
+        b.create("CD", "Other", "b", "B", 1).unwrap();
+        assert!(b.validate().is_ok());
+        let mut bad = b.clone();
+        bad.clans[0].tag = "cd".into();
+        assert!(bad.validate().is_err());
+        bad = b.clone();
+        bad.clans[0].members[0].rank = Rank::Member;
+        assert!(bad.validate().is_err());
+        b.clans[0].members[0].key = "b".into();
+        assert!(b.validate().is_err());
+        assert!(serde_json::from_str::<Book>("{}").is_err());
     }
 
     #[test]

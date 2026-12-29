@@ -122,41 +122,51 @@ impl State {
         self.dir.join(rel)
     }
 
-    fn load_config(&mut self) {
-        let path = self.path("config.toml");
-        self.cfg = match std::fs::read_to_string(&path) {
-            Ok(t) => toml::from_str(&t).unwrap_or_else(|e| {
-                tracing::warn!("Pregen config.toml: {e}; using defaults");
-                Config::default()
-            }),
-            Err(_) => Config::default(),
-        };
-        self.save_config();
+    fn load_config(&mut self) -> Result<(), String> {
+        self.cfg = crate::files::read_config(&self.path("config.toml"), Config::default)?;
+        Ok(())
     }
 
-    fn save_config(&self) {
-        if let Ok(t) = toml::to_string_pretty(&self.cfg) {
-            write_atomic(&self.path("config.toml"), t.as_bytes());
+    fn save_task(&self, t: &Task) -> Result<(), String> {
+        let rel = task_file(&t.sel.world);
+        let bytes = serde_json::to_vec_pretty(&t.saved()).map_err(|e| format!("{rel} ({e})"))?;
+        crate::files::write_atomic(&self.path(&rel), &bytes).map_err(|e| format!("{rel} ({e})"))
+    }
+
+    fn remove_task_file(&self, world: &str) -> Result<(), String> {
+        let rel = task_file(world);
+        match std::fs::remove_file(self.path(&rel)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{rel} ({e})")),
         }
     }
 
-    fn save_task(&self, t: &Task) {
-        if let Ok(b) = serde_json::to_vec_pretty(&t.saved()) {
-            write_atomic(&self.path(&task_file(&t.sel.world)), &b);
+    fn read_task(&self, rel: &str) -> Result<Option<Saved>, String> {
+        match std::fs::read(self.path(rel)) {
+            Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
+                Ok(saved) if task_file(&saved.selection.world) == rel => Ok(Some(saved)),
+                _ => Err(rel.to_string()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{rel} ({e})")),
         }
-    }
-
-    fn remove_task_file(&self, world: &str) {
-        let _ = std::fs::remove_file(self.path(&task_file(world)));
     }
 
     fn saved_tasks(&self) -> Vec<Saved> {
-        let Ok(dir) = std::fs::read_dir(self.path("tasks")) else { return Vec::new() };
-        dir.filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-            .filter_map(|t| serde_json::from_str(&t).ok())
-            .collect()
+        let dir = self.path("tasks");
+        if !dir.exists() {
+            return Vec::new();
+        }
+        let files = crate::files::entries(&dir).unwrap_or_else(|e| {
+            tracing::warn!("Pregen: {e}");
+            Vec::new()
+        });
+        files.into_iter().filter(|(name, is_dir)| !is_dir && name.ends_with(".json"))
+            .filter_map(|(name, _)| self.read_task(&format!("tasks/{name}")).unwrap_or_else(|e| {
+                tracing::warn!("Pregen cannot read {e}");
+                None
+            })).collect()
     }
 
     fn load_csv(&self, sel: &Selection) -> Vec<(i32, i32)> {
@@ -167,16 +177,6 @@ impl State {
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
-    }
-}
-
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
     }
 }
 
@@ -289,14 +289,14 @@ fn task_vars(t: &mut Task) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn sel_vars(st: &State, sel: &Selection) -> Vec<(&'static str, String)> {
+fn sel_vars(total: u64, sel: &Selection) -> Vec<(&'static str, String)> {
     vec![
         ("world", sel.world.clone()),
         ("shape", sel.shape.name().into()),
         ("center", sel.center_text()),
         ("radius", sel.radius_text()),
         ("pattern", sel.pattern.name().into()),
-        ("total", sel.total(&st.load_csv(sel)).to_string()),
+        ("total", total.to_string()),
     ]
 }
 
@@ -311,16 +311,19 @@ fn start_task(st: &mut State, server: &Server, sel: Selection, starter: Option<S
     if sel.pattern == Pattern::Csv && csv.is_empty() {
         return fmt(&l, "csv_missing", &[("arg", sel.csv.clone().unwrap_or_default())]);
     }
-    if sel.total(&csv) == 0 {
+    let mut task = Task::new(sel, csv, None);
+    if task.total == 0 {
         return fmt(&l, "empty", &[]);
     }
-    if let Some(mut old) = st.tasks.remove(&sel.world) {
+    task.starter = starter;
+    let vars = sel_vars(task.total, &task.sel);
+    // The old job remains active until the new checkpoint is on disk.
+    if let Err(e) = st.save_task(&task) {
+        return fmt(&l, "file_error", &[("arg", e)]);
+    }
+    if let Some(mut old) = st.tasks.remove(&task.sel.world) {
         old.abort(&Native(&world));
     }
-    let vars = sel_vars(st, &sel);
-    let mut task = Task::new(sel, &csv, None);
-    task.starter = starter;
-    st.save_task(&task);
     st.tasks.insert(task.sel.world.clone(), task);
     fmt(&l, "started", &vars)
 }
@@ -330,11 +333,18 @@ fn pause_tasks(st: &mut State, server: &Server, world: Option<&str>) -> Vec<Stri
     let ids: Vec<String> = st.tasks.keys().filter(|id| world.is_none_or(|w| w == id.as_str())).cloned().collect();
     let mut out = Vec::new();
     for id in ids {
+        if let Some(t) = st.tasks.get(&id)
+            && let Err(e) = st.save_task(t)
+        {
+            out.push(fmt(&l, "file_error", &[("arg", e)]));
+            if !STOP.load(Ordering::SeqCst) {
+                continue;
+            }
+        }
         if let Some(mut t) = st.tasks.remove(&id) {
             if let Some(w) = find_world(server, &id) {
                 t.abort(&Native(&w));
             }
-            st.save_task(&t);
             out.push(fmt(&l, "paused", &[("world", id), ("percent", format!("{:.2}", t.percent()))]));
         }
     }
@@ -348,7 +358,10 @@ fn waiting_tasks(st: &State) -> Vec<String> {
         .filter(|saved| !st.tasks.contains_key(&saved.selection.world))
         .map(|saved| {
             let csv = st.load_csv(&saved.selection);
-            let task = Task::new(saved.selection.clone(), &csv, Some(&saved));
+            if !saved.can_resume(&csv) {
+                return fmt(&st.cfg.language, "resume_error", &[("world", saved.selection.world)]);
+            }
+            let task = Task::new(saved.selection.clone(), csv, Some(&saved));
             fmt(&st.cfg.language, "waiting", &[("world", saved.selection.world.clone()), ("percent", format!("{:.2}", task.percent()))])
         })
         .collect()
@@ -363,7 +376,11 @@ fn continue_tasks(st: &mut State, server: &Server, world: Option<&str>) -> Vec<S
             continue;
         }
         let csv = st.load_csv(&saved.selection);
-        let task = Task::new(saved.selection.clone(), &csv, Some(&saved));
+        if !saved.can_resume(&csv) {
+            out.push(fmt(&l, "resume_error", &[("world", id)]));
+            continue;
+        }
+        let task = Task::new(saved.selection.clone(), csv, Some(&saved));
         out.push(fmt(&l, "continued", &[("world", id.clone()), ("percent", format!("{:.2}", task.percent()))]));
         st.tasks.insert(id, task);
     }
@@ -378,12 +395,15 @@ fn cancel_tasks(st: &mut State, server: &Server, world: Option<&str>) -> Vec<Str
     ids.dedup();
     let mut out = Vec::new();
     for id in ids.into_iter().filter(|id| world.is_none_or(|w| w == id)) {
+        if let Err(e) = st.remove_task_file(&id) {
+            out.push(fmt(&l, "file_error", &[("arg", e)]));
+            continue;
+        }
         if let Some(mut t) = st.tasks.remove(&id) {
             if let Some(w) = find_world(server, &id) {
                 t.abort(&Native(&w));
             }
         }
-        st.remove_task_file(&id);
         out.push(fmt(&l, "cancelled", &[("world", id)]));
     }
     out
@@ -409,7 +429,13 @@ fn drive(server: &Server) {
     }
     for id in finished {
         if let Some(t) = st.tasks.remove(&id) {
-            st.remove_task_file(&id);
+            if let Err(e) = st.remove_task_file(&id) {
+                // Leave a completed checkpoint rather than an earlier one.
+                tracing::warn!("Pregen: {e}");
+                if let Err(e) = st.save_task(&t) {
+                    tracing::warn!("Pregen: {e}");
+                }
+            }
             let msg = fmt(&l, "finished", &[("world", id), ("total", t.total.to_string()), ("time", hms(t.elapsed()))]);
             log(&msg);
             notify(server, &t.starter, &msg, false);
@@ -429,7 +455,9 @@ fn drive(server: &Server) {
     if st.last_save.elapsed().as_secs() >= 30 {
         st.last_save = Instant::now();
         for t in st.tasks.values() {
-            st.save_task(t);
+            if let Err(e) = st.save_task(t) {
+                tracing::warn!("Pregen: {e}");
+            }
         }
     }
 }
@@ -540,7 +568,7 @@ fn run(ctx: &CommandContext, server: &Server, w: &[String]) -> Vec<String> {
                 sel.rz = sel.rx;
                 sel.shape = Kind::Square;
                 drop(b);
-                vec![fmt(l, "selection", &sel_vars(st, &sel))]
+                vec![fmt(l, "selection", &sel_vars(sel.total(&st.load_csv(&sel)), &sel))]
             }
             None => vec![fmt(l, "bad_world", &[("arg", sel.world.clone()), ("list", world_names(server).join(", "))])],
         },
@@ -605,10 +633,10 @@ fn run(ctx: &CommandContext, server: &Server, w: &[String]) -> Vec<String> {
                 sel.cz = (v[1] + v[3]) / 2.0;
                 sel.rx = (v[2] - v[0]).abs() / 2.0;
                 sel.rz = (v[3] - v[1]).abs() / 2.0;
-                vec![fmt(l, "selection", &sel_vars(st, &sel))]
+                vec![fmt(l, "selection", &sel_vars(sel.total(&st.load_csv(&sel)), &sel))]
             }
         }
-        "selection" => vec![fmt(l, "selection", &sel_vars(st, &sel))],
+        "selection" => vec![fmt(l, "selection", &sel_vars(sel.total(&st.load_csv(&sel)), &sel))],
         "start" => 'start: {
             match world_arg(1) {
                 Ok(Some(id)) => sel.world = id,
@@ -647,7 +675,11 @@ fn run(ctx: &CommandContext, server: &Server, w: &[String]) -> Vec<String> {
                     None => break 'start bad_num(r),
                 }
             }
-            let exists = st.tasks.contains_key(&sel.world) || st.saved_tasks().iter().any(|s| s.selection.world == sel.world);
+            let exists = match st.read_task(&task_file(&sel.world)) {
+                Ok(None) => st.tasks.contains_key(&sel.world),
+                Ok(Some(saved)) if saved.selection.world == sel.world => true,
+                _ => break 'start vec![fmt(l, "file_error", &[("arg", task_file(&sel.world))])],
+            };
             if exists {
                 st.pending.insert(me.key.clone(), Pending::Start(sel.clone(), me.player.clone()));
                 vec![fmt(l, "running_exists", &[("world", sel.world.clone())])]
@@ -657,7 +689,6 @@ fn run(ctx: &CommandContext, server: &Server, w: &[String]) -> Vec<String> {
         }
         "confirm" => match st.pending.remove(&me.key) {
             Some(Pending::Start(s, starter)) => {
-                st.remove_task_file(&s.world);
                 vec![start_task(st, server, s, starter)]
             }
             Some(Pending::Cancel(world)) => cancel_tasks(st, server, world.as_deref()),
@@ -693,21 +724,29 @@ fn run(ctx: &CommandContext, server: &Server, w: &[String]) -> Vec<String> {
             }
             out
         }
-        "quiet" => match arg(1).and_then(|s| s.parse::<u64>().ok()) {
+        "quiet" => match arg(1).and_then(|s| s.parse::<i64>().ok()).filter(|&v| v >= 0) {
             Some(n) => {
-                st.cfg.update_interval = n.max(1);
-                st.save_config();
+                let n = n.max(1);
+                if let Err(e) = crate::files::set_option::<Config>(&st.path("config.toml"), "update-interval", n) {
+                    return vec![fmt(l, "file_error", &[("arg", e)])];
+                }
+                st.cfg.update_interval = n as u64;
                 vec![fmt(l, "quiet", &[("arg", st.cfg.update_interval.to_string())])]
             }
             None => usage("/pregen quiet <seconds>"),
         },
         "silent" => {
-            st.cfg.silent = !st.cfg.silent;
-            st.save_config();
+            let next = !st.cfg.silent;
+            if let Err(e) = crate::files::set_option::<Config>(&st.path("config.toml"), "silent", next) {
+                return vec![fmt(l, "file_error", &[("arg", e)])];
+            }
+            st.cfg.silent = next;
             vec![fmt(l, if st.cfg.silent { "silent_on" } else { "silent_off" }, &[])]
         }
         "reload" => {
-            st.load_config();
+            if let Err(e) = st.load_config() {
+                return vec![fmt(l, "file_error", &[("arg", e)])];
+            }
             vec![fmt(&st.cfg.language, "reloaded", &[])]
         }
         _ => vec![fmt(l, "unknown", &[("arg", sub.to_owned())])],
@@ -805,11 +844,11 @@ pub(crate) fn load(context: &Arc<Context>) -> Result<(), String> {
         last_report: Instant::now(),
         last_save: Instant::now(),
     };
-    st.load_config();
+    st.load_config()?;
     let resume = st.cfg.continue_on_restart;
     // The panel reads this to tell "loaded" from "installed, waiting for a restart"
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    write_atomic(&st.path("status.json"), format!("{{\"version\":\"{VERSION}\",\"loaded_at\":{now}}}").as_bytes());
+    crate::files::write_atomic(&st.path("status.json"), format!("{{\"version\":\"{VERSION}\",\"loaded_at\":{now}}}").as_bytes()).map_err(|e| e.to_string())?;
     *lock() = Some(st);
 
     for node in std::iter::once("pregen:command".to_owned()).chain(SUBS.iter().map(|s| format!("pregen:command.{s}"))) {

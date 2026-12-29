@@ -36,7 +36,7 @@
 
 ## หน้าเว็บ
 
-**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** ดูปลั๊กอินทั้งหมดได้ง่ายกว่าในหน้านี้: พิมพ์ชื่อปลั๊กอิน Paper ที่เคยใช้เพื่อหาตัวที่ใช้แทน กรองตามหมวด เปิดดูรายละเอียด คำสั่ง และสิทธิ์ใน `pumpkin.toml` ของแต่ละตัว แล้วดาวน์โหลดแยกตัวหรือทั้งชุดได้ หน้าเว็บมีภาษาไทยและอังกฤษ
+**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** มีภาษาไทยและอังกฤษ ค้นหาด้วยชื่อปลั๊กอิน ชื่อไฟล์ `.jar` เดิมของ Paper หรือคำสั่งในเกมได้ บันทึกตัวที่สนใจไว้ในเบราว์เซอร์ คัดลอกสิทธิ์สำหรับ `pumpkin.toml` ตามรายการที่เลือก แชร์ลิงก์เฉพาะตัว หรือดาวน์โหลดแยกไฟล์และแบบ ZIP ได้
 
 ## ปลั๊กอิน
 
@@ -111,6 +111,12 @@
 
 `pregen` แบบ native ผูกกับ Pumpkin รุ่นเดียวแบบตรงตัว ใช้ build ที่ทำมาสำหรับ tag ของ Pumpkin ที่คุณใช้ หรือ build เองหลังเปลี่ยน tag ใน `Cargo.toml` ส่วนปลั๊กอิน WASM ยังโหลดได้บน Pumpkin รุ่นใหม่กว่า
 
+## อัปเดตเป็น 0.11.0
+
+สำรอง `plugins/data/` และ `pumpkin.toml` ก่อนเปลี่ยนไฟล์ปลั๊กอินที่ใช้อยู่ แนะนำให้อัปเดต Basics, Market, Jobs และตัวอื่นที่ใช้เงินหรือไอเท็มร่วมกันให้เป็นรุ่นเดียวกัน คัดลอกเฉพาะสิทธิ์ของตัวที่ใช้จาก `pumpkin.toml.example` ไปใส่ในไฟล์ตั้งค่าเดิม
+
+หากโหลด TOML ใหม่ไม่ผ่าน ปลั๊กอินจะใช้ค่าที่กำลังทำงานอยู่ต่อ ให้แก้ไฟล์แล้วสั่งโหลดใหม่ ถ้า Login, Claims, Regions หรือ Motd แจ้งว่าอ่านข้อมูลเดิมไม่ได้ ให้กู้ไฟล์นั้นจากสำเนาที่ใช้งานได้ แล้วใช้ `/auth reload`, `/claims reload`, `/rg reload` หรือ `/maintenance reload` ตามลำดับ การลบไฟล์ข้อมูลอาจทำให้บัญชีหรือสิทธิ์ที่ดินหายได้
+
 ## ควรรู้
 
 - **ไม่มี tab-complete ของ argument** บน Pumpkin 0.2.2 suggestion ของคำสั่งจากปลั๊กอิน WASM ทำให้เซิร์ฟดับเมื่อ console เป็น terminal ปลั๊กอินชุดนี้จึงไม่ลงทะเบียน suggestion เลย
@@ -119,8 +125,8 @@
 - **CustomItems** อธิบายไอเท็มใน `plugins/data/customitems/items/*.toml` วางรูปใน `textures/` และไฟล์อื่นของ pack ใน `pack/` แล้ว `/customitems reload` จะสร้าง `pack.zip` ผู้เล่นจะได้ pack เมื่อปลั๊กอินรู้ว่าไฟล์อยู่ที่ไหน: ตั้ง `pack.url` เป็นลิงก์ที่คุณฝากไฟล์ไว้ หรือตั้ง `pack.port` และ `pack.host` ให้ปลั๊กอินเปิดให้ดาวน์โหลดเอง สูตรคราฟทำในหน้าต่างของปลั๊กอินเอง (`/craft`) จากไอเท็มของเกมและไอเท็มกำหนดเองตัวอื่น เพราะโต๊ะคราฟบน Pumpkin 0.2.2 ให้ไอเท็มกำหนดเองไม่ได้ มันเก็บแค่ชนิดและจำนวนของผลลัพธ์ ไอเท็มแสดงหน้าตาตามที่ตั้งไว้เฉพาะบน client Java ยังไม่มีบล็อกและเฟอร์นิเจอร์
 - **Models** วางโปรเจกต์ Blockbench (`.bbmodel` ที่บันทึกรูปไว้ในไฟล์) ใน `plugins/data/models/models/` แล้ว `/models reload` ตอนเปิดครั้งแรกจะเขียนตัวอย่างไว้ให้ลองด้วย `/models place example` กลุ่มของลูกบาศก์แต่ละกลุ่มกลายเป็น item display หนึ่งตัว แอนิเมชันชื่อ `idle`, `walk`, `hurt` และ `death` เล่นเอง กลุ่มชื่อ `h_...` หันตามที่สิ่งมีชีวิตมอง `tag_...` เป็นจุดที่แสดงชื่อ และลูกบาศก์ชื่อ `hitbox` คือส่วนที่คลิกได้ ลูกบาศก์ที่หมุนแบบที่ไฟล์โมเดลของเกมเก็บไม่ได้จะถูกแยกเป็นชิ้นของตัวเอง ส่วน mesh ไม่ถูกนำมาใช้ ผู้เล่นได้ pack แบบเดียวกับ CustomItems (`pack.url` หรือ `pack.port` กับ `pack.host`) เป็น pack ที่สอง โมเดลบนสิ่งมีชีวิตที่วางด้วยคำสั่งอยู่จนกว่าสิ่งมีชีวิตนั้นจะถูก unload ปลั๊กอินอื่นขอโมเดลได้ด้วยข้อความ JSON (ตารางอยู่เหนือ `fn ipc` ใน `models/src/plugin.rs`) กระดูกที่ขยับหนึ่งชิ้นใช้เวลาเซิร์ฟราว 6 ไมโครวินาที คุมได้ด้วย `update-interval`, `far-distance` และ `max-updates-per-tick` ใน `config.toml`
 - **Mobs** อธิบาย mob ใน `plugins/data/mobs/mobs/*.toml` (ตอนเปิดครั้งแรกจะเขียนตัวอย่างไว้ให้): เป็นสิ่งมีชีวิตชนิดไหนของเกม ค่าต่าง ๆ `ai` สำหรับเปลี่ยนพฤติกรรม `hostile`, `equipment`, `drops`, `model` จากปลั๊กอิน Models และ `skills` ที่มี `on` (`spawn`, `hurt`, `death`, `timer <วินาที>`, `health <เปอร์เซ็นต์>`) กับรายการสิ่งที่จะ `do` (`message`, `sound`, `particle`, `damage`, `heal`, `effect`, `summon`, `leap`, `ignite`, `teleport`, `animation`, `command`) `/mobs spawn <mob>` สร้างหนึ่งตัว `/mobs spawner add <ชื่อ> <mob>` คอยเติม mob ในที่นั้นเมื่อมีผู้เล่นอยู่ใกล้ mob อยู่ได้ตราบที่มีผู้เล่นอยู่ในระยะ `despawn-range` และไม่ถูกเก็บข้ามการรีสตาร์ต แต่จุดเกิดถูกเก็บ Pumpkin 0.2.2 ไม่บอกว่าใครตีสิ่งมีชีวิต ของดรอปจึงเข้ากระเป๋าผู้เล่นที่อยู่ใกล้ mob ที่สุดตอนโดนตีครั้งสุดท้ายโดยตรง (`customitems:<id>` ให้ไอเท็มของ CustomItems) และของดรอปปกติของสิ่งมีชีวิตก็ยังหล่น
-- **ปลั๊กอินสายเกมเพลย์** Npcs, Furniture, Crates, Pets, Jobs, Quests, Market, Graves, Rewards, Skills, Clans, VeinMiner, Regions, ChatGuard, Cosmetics และ Crops เขียน config ที่มีคำอธิบายหรือตัวอย่างไว้ใน `plugins/data/<id>/` ตอนเปิดครั้งแรก เงินใช้ของ Basics ข้อจำกัดของ Pumpkin 0.2.2: บทสนทนาของ NPC เป็นข้อความในแชตพร้อมปุ่ม เพราะหน้าจอ dialog ที่ปลั๊กอินส่งไม่ถึง client, ฆ่าด้วยธนูไม่นับใน Jobs, Quests และ Skills เพราะ event บอกลูกธนูไม่ใช่คนยิง, บล็อกที่ VeinMiner ขุดเพิ่มไม่ยิง event จึง Jobs, Skills และ BlockLog ไม่เห็น และไม่นับ Fortune, ปลั๊กอินทิ้งไอเท็มลงพื้นไม่ได้ ของจาก VeinMiner, Crops และรางวัลต่าง ๆ จึงเข้ากระเป๋าตรง ทั้ง 16 ตัวผ่านบอททดสอบและการทดสอบ console แล้ว แต่ยังไม่มีผู้เล่นลองใน client จริง
-- **ปลั๊กอินคุยกันเองได้** เมื่อลงไว้ด้วยกัน: แชตของ Basics ไปถึง DiscordLink และ BlockLog และผ่าน ChatGuard ก่อน, Placeholders อ่านยอดเงินจาก Basics, prefix จาก Perms และแท็กจาก Clans, งานของ WorldTools ถูก BlockLog บันทึก, Jobs, Quests และ Skills นับการกระทำชุดเดียวกัน, NPC เสนอเควสต์ได้, Furniture, Crates, Cosmetics, Crops และ Pets ใช้ไอเท็มของ CustomItems และโมเดลของ Models, Furniture และ VeinMiner เคารพที่ดินของ Claims และทุกตัวไม่ยุ่งกับผู้เล่นจนกว่า Login จะให้เข้า
+- **ปลั๊กอินสายเกมเพลย์** Npcs, Furniture, Crates, Pets, Jobs, Quests, Market, Graves, Rewards, Skills, Clans, VeinMiner, Regions, ChatGuard, Cosmetics และ Crops เขียน config ที่มีคำอธิบายหรือตัวอย่างไว้ใน `plugins/data/<id>/` ตอนเปิดครั้งแรก เงินใช้ของ Basics ข้อจำกัดของ Pumpkin 0.2.2: บทสนทนาของ NPC เป็นข้อความในแชตพร้อมปุ่ม เพราะหน้าจอ dialog ที่ปลั๊กอินส่งไม่ถึง client, ฆ่าด้วยธนูไม่นับใน Jobs, Quests และ Skills เพราะ event บอกลูกธนูไม่ใช่คนยิง, บล็อกที่ VeinMiner ขุดเพิ่มไม่ยิง event จึง Jobs, Skills และ BlockLog ไม่เห็น และไม่นับ Fortune, ปลั๊กอินทิ้งไอเท็มลงพื้นไม่ได้ ของจาก VeinMiner, Crops และรางวัลต่าง ๆ จึงเข้ากระเป๋าตรง
+- **ปลั๊กอินคุยกันเองได้** เมื่อลงไว้ด้วยกัน: แชตของ Basics ไปถึง DiscordLink และ BlockLog และผ่าน ChatGuard ก่อน, Placeholders อ่านยอดเงินจาก Basics, prefix จาก Perms และแท็กจาก Clans, งานของ WorldTools ถูก BlockLog บันทึก, Jobs, Quests และ Skills นับการกระทำชุดเดียวกัน, NPC เสนอเควสต์ได้, Furniture, Crates, Cosmetics, Crops และ Pets ใช้ไอเท็มของ CustomItems และโมเดลของ Models, Furniture, Crops และ VeinMiner ตรวจสิทธิ์กับทั้ง Claims และ Regions ก่อนเปลี่ยนบล็อก และทุกตัวไม่ยุ่งกับผู้เล่นจนกว่า Login จะให้เข้า
 
 ## Build
 
@@ -143,9 +149,10 @@ RUST_MIN_STACK=33554432 cargo build --release -p pregen           # target/relea
 | `scripts/particle-table.py` | เขียน `common/src/particles.rs` (ชื่อ particle) จากไฟล์ WIT ของ tag Pumpkin ที่ตรึงไว้ |
 | `tools/mcbot/` | client Minecraft 26.3 แบบไม่มีจอสำหรับทดสอบ: เข้าเซิร์ฟ รันสคริปต์คำสั่งและการเดิน แล้วพิมพ์สิ่งที่เซิร์ฟส่งมา |
 | `scripts/console-smoke.py` | พิมพ์คำสั่งลง console ของ Pumpkin ที่เป็น terminal จริง แบบเดียวกับที่แผงควบคุมโฮสติ้งรัน |
-| `scripts/publish.sh` | ด่านปล่อยรุ่นที่ MCSV ใช้กับโฮสติ้งของตัวเอง: ทดสอบ build รุ่น release โหลดบนไบนารีเซิร์ฟเวอร์จริง และทดสอบ console |
+| `scripts/publish.sh` | ใช้ `--catalog-only` เพื่อตรวจชุดปลั๊กอินสาธารณะ `scripts/stage-build.py` ติดตั้งไฟล์ที่ผ่านการทดสอบก่อนสลับ manifest |
+| `scripts/package-release.py` | จัดชุดดาวน์โหลดพร้อมตัวอย่างสิทธิ์และผลรวมตรวจสอบไฟล์ ทดสอบการจัดชุดและการเผยแพร่ในเครื่องได้ด้วย `python3 scripts/test-release.py` |
 | `scripts/og-image.html`, `scripts/og-image.sh` | ต้นฉบับและตัว render ของภาพแชร์หน้าเว็บ (`site/og.jpg`) และไอคอน PNG |
-| `site/` | หน้าเว็บ pk-plugin.mcsv.me: HTML, CSS และ JavaScript ล้วน ไม่มีขั้น build ภาพประจำปลั๊กอินใน `site/img/` เป็นของ MCSV และไม่อยู่ใต้สัญญาอนุญาต MIT ฟอนต์คือ Playpen Sans Thai ภายใต้ OFL (`site/fonts/OFL.txt`) |
+| `site/` | หน้าเว็บ pk-plugin.mcsv.me ใช้ HTML, CSS และ JavaScript ภาพใน `site/img/` เป็นของ MCSV และไม่อยู่ใต้สัญญาอนุญาต MIT ฟอนต์ Playpen Sans Thai และ Sarabun ใช้ OFL (`site/fonts/license.txt`) |
 | `docs/` | README นี้ฉบับภาษาไทย จีนตัวย่อ และญี่ปุ่น พร้อมภาพประกอบ |
 
 ## พัฒนาโดย MCSV

@@ -50,9 +50,6 @@ const SWEEP_EVERY: u64 = 6000;
 const PART: &str = "part";
 /// A click on a plant counts once in this many ticks (a click can come as two packets).
 const CLICK_TICKS: u64 = 4;
-/// How long an item for CustomItems is tried again when it was busy.
-const GIFT_TRIES: u32 = 40;
-
 /// A plant's block: world, x, y, z (the block above its soil).
 type Key = (String, i32, i32, i32);
 
@@ -80,14 +77,6 @@ struct Act {
     attack: bool,
 }
 
-/// An item of CustomItems that could not be given yet (it was busy): tried again next tick.
-struct Gift {
-    player: String,
-    item: String,
-    count: u32,
-    tries: u32,
-}
-
 struct State {
     cfg: Config,
     list: Vec<Crop>,
@@ -97,7 +86,6 @@ struct State {
     boxes: HashMap<i32, Key>,
     /// The last tick each player clicked a plant, by lowercase name.
     clicks: HashMap<String, u64>,
-    gifts: Vec<Gift>,
     acts: Vec<Act>,
     /// Items of CustomItems (None: it is not there, or not asked yet).
     ours: Option<BTreeSet<String>>,
@@ -150,31 +138,25 @@ fn span(th: bool, secs: f64) -> String {
 
 // ---- the owner's files ------------------------------------------------------------
 
-fn load() -> (Config, Vec<Crop>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Crop>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("crops").exists();
-    let _ = std::fs::create_dir_all(c::data_path("crops"));
-    if first {
-        let _ = std::fs::write(c::data_path("crops/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("crops")).map(|dir| dir.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("crops/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_crops(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้ (ต้องเป็นข้อความ UTF-8)", "cannot be read (it must be UTF-8 text)")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("crops"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let list = defs::merge_crops(all, &mut notes);
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
-fn load_plants() -> HashMap<Key, Live> {
-    let list: Vec<Plant> = c::load_json(PLANTS_FILE).unwrap_or_default();
-    list.into_iter().map(|plant| (key_of(&plant), Live { plant, shown: None })).collect()
+fn load_plants() -> Result<HashMap<Key, Live>, String> {
+    let list: Vec<Plant> = c::load_state(PLANTS_FILE)?;
+    let mut plants = HashMap::with_capacity(list.len());
+    for plant in list {
+        if plants.insert(key_of(&plant), Live { plant, shown: None }).is_some() {
+            return Err(format!("{PLANTS_FILE} (duplicate position)"));
+        }
+    }
+    Ok(plants)
 }
 
 fn save_plants(st: &mut State) {
@@ -255,30 +237,8 @@ fn varint(mut n: u32) -> Vec<u8> {
     }
 }
 
-fn is_empty(stack: &Option<ItemStack>) -> bool {
-    stack.as_ref().is_none_or(|s| s.get_count() == 0 || s.get_registry_key().ends_with("air"))
-}
-
-/// `minecraft:wheat_seeds` however the server spells an item's kind.
-fn kind_of(stack: &ItemStack) -> String {
-    let key = stack.get_registry_key();
-    if key.contains(':') { key } else { format!("minecraft:{key}") }
-}
-
-/// Which item of CustomItems a stack is.
-fn ours_of(stack: &ItemStack) -> Option<String> {
-    let tree = stack.get_custom_data("customitems", "id")?;
-    match tree.tags.get(tree.root as usize) {
-        Some(NbtTag::StringTag(id)) => Some(id.clone()),
-        _ => None,
-    }
-}
-
 fn is_item(stack: &ItemStack, item: &ItemRef) -> bool {
-    match item {
-        ItemRef::Ours(id) => ours_of(stack).as_deref() == Some(id.as_str()),
-        ItemRef::Game(name) => kind_of(stack) == *name && ours_of(stack).is_none(),
-    }
+    c::game::matches_material(stack, match item { ItemRef::Game(id) | ItemRef::Ours(id) => id })
 }
 
 /// The item a stage shows.
@@ -296,53 +256,6 @@ fn look_stack(look: &Look) -> Option<ItemStack> {
             Some(stack)
         }
         Look::Animation(_) => None,
-    }
-}
-
-fn empty_slots(p: &Player) -> usize {
-    (0u8..36).filter(|s| is_empty(&p.get_inventory_item(*s))).count()
-}
-
-/// Put plain items of the game into a player's inventory: their stacks first, then empty slots.
-fn give_game(p: &Player, name: &str, count: u32) -> u32 {
-    let max = u32::from(ItemStack::new(name, 1).get_max_count().max(1));
-    let mut left = count;
-    let plain = |s: &ItemStack| s.get_custom_name().is_none() && s.get_enchantments().is_empty() && s.get_components().is_empty();
-    let slots: Vec<Option<ItemStack>> = (0u8..36).map(|s| p.get_inventory_item(s)).collect();
-    for (slot, have) in slots.iter().enumerate() {
-        let Some(stack) = have.as_ref().filter(|s| kind_of(s) == name && plain(s)) else { continue };
-        let room = max.saturating_sub(u32::from(stack.get_count())).min(left);
-        if room > 0 {
-            p.set_inventory_item(slot as u8, Some(ItemStack::new(name, (u32::from(stack.get_count()) + room) as u8)));
-            left -= room;
-        }
-    }
-    for (slot, have) in slots.iter().enumerate() {
-        if left == 0 {
-            break;
-        }
-        if is_empty(have) {
-            let add = max.min(left);
-            p.set_inventory_item(slot as u8, Some(ItemStack::new(name, add as u8)));
-            left -= add;
-        }
-    }
-    left
-}
-
-fn give(st: &mut State, p: &Player, item: &ItemRef, count: u32) {
-    if count == 0 {
-        return;
-    }
-    match item {
-        ItemRef::Game(name) => {
-            give_game(p, name, count);
-        }
-        ItemRef::Ours(id) => {
-            if c::ipc("customitems", &serde_json::json!({ "kind": "give", "player": uuid_of(p), "item": id, "count": count })).is_none() {
-                st.gifts.push(Gift { player: uuid_of(p), item: id.clone(), count, tries: 0 });
-            }
-        }
     }
 }
 
@@ -619,22 +532,6 @@ fn on_tick(server: Server) {
             }
         }
     }
-    if !st.gifts.is_empty() {
-        let players = server.get_all_players();
-        let th = st.cfg.thai();
-        let gifts = std::mem::take(&mut st.gifts);
-        for mut gift in gifts {
-            if c::ipc("customitems", &serde_json::json!({ "kind": "give", "player": gift.player, "item": gift.item, "count": gift.count })).is_some() {
-                continue;
-            }
-            gift.tries += 1;
-            if gift.tries < GIFT_TRIES {
-                st.gifts.push(gift);
-            } else if let Some(p) = players.iter().find(|p| uuid_of(p) == gift.player) {
-                c::tell(p, &msg(th, &format!("&cให้ {} x{} ไม่ได้: ปลั๊กอิน CustomItems ไม่ตอบ", gift.item, gift.count), &format!("&cCould not give {} x{}: the CustomItems plugin did not answer", gift.item, gift.count)));
-            }
-        }
-    }
 }
 
 // ---- what players do ------------------------------------------------------------
@@ -659,6 +556,7 @@ fn plant_seed(st: &mut State, p: &Player, clicked: &BlockPos, block: &str) -> bo
         // Taken: the seed does nothing here, as the game's own seeds would
         return true;
     }
+    if !c::game::can_build(p, &key, st.cfg.thai()) { return true; }
     let plant = Plant { crop: crop.id.clone(), world: key.0.clone(), x: at.x, y: at.y, z: at.z, stage: 0, into: 0.0, seen: c::now_secs() };
     // Dry farmland would turn to dirt under it
     let _ = ground(&world, crop, &plant);
@@ -692,6 +590,7 @@ fn take(st: &mut State, p: &Player, key: &Key, broken: bool) -> bool {
     let th = st.cfg.thai();
     let Some(live) = st.plants.get(key) else { return false };
     let Some(crop) = find(&st.list, &live.plant.crop).cloned() else { return false };
+    if !c::game::can_build(p, key, th) { return false; }
     let ripe = crop.ripe(live.plant.stage);
     let creative = matches!(p.get_gamemode(), GameMode::Creative);
     let items: Vec<(ItemRef, u32)> = match (ripe, creative) {
@@ -699,12 +598,14 @@ fn take(st: &mut State, p: &Player, key: &Key, broken: bool) -> bool {
         (true, false) => harvest_of(st, &crop),
         (false, false) => vec![(crop.seed.clone(), 1)],
     };
-    if items.len() > empty_slots(p) {
-        c::action_bar(p, &msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first"));
+    let grants: Vec<_> = items.iter().map(|(item, count)| {
+        let (ItemRef::Game(id) | ItemRef::Ours(id)) = item;
+        (id.as_str(), *count)
+    }).collect();
+    // Keep the plant ready for picking if any of its drops cannot be delivered.
+    if let Err(error) = c::game::exchange(p, &[], &grants, 0.0) {
+        c::action_bar(p, &format!("{P}{}", error.message(th)));
         return false;
-    }
-    for (item, count) in &items {
-        give(st, p, item, *count);
     }
     let replant = ripe && crop.replant && !broken;
     if replant {
@@ -726,6 +627,7 @@ fn tend(st: &mut State, p: &Player, key: &Key) {
     let Some(crop) = find(&st.list, &live.plant.crop) else { return };
     let held = p.get_inventory().get_item_in_hand(Hand::Right);
     if crop.bone_meal && held.as_ref().is_some_and(|s| is_item(s, &ItemRef::Game("minecraft:bone_meal".into()))) {
+        if !c::game::can_build(p, key, th) { return; }
         live.plant.stage = (live.plant.stage + 1).min(crop.stages.len() - 1);
         live.plant.into = 0.0;
         redraw(crop, live);
@@ -948,7 +850,10 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
             out
         }
         Some("reload") => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             for live in st.plants.values_mut() {
                 hide(live, &mut st.boxes);
             }
@@ -1040,11 +945,11 @@ impl Plugin for Crops {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "The /crops help".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage crops".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let plants = load_plants();
+        let (cfg, list, notes) = load()?;
+        let plants = load_plants()?;
         c::log_info(&format!("{} crop(s), {} plant(s){}", list.len(), plants.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/crops info)", notes.len()) }));
         let random = c::now_secs().wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, plants, boxes: HashMap::new(), clicks: HashMap::new(), gifts: Vec::new(), acts: Vec::new(), ours: None, models: None, tick: 0, dirty: false, random });
+        *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, list, notes, plants, boxes: HashMap::new(), clicks: HashMap::new(), acts: Vec::new(), ours: None, models: None, tick: 0, dirty: false, random });
         // No `.suggest()`: Pumpkin 0.2.2 panics when a console that is a TTY asks a WASM plugin for suggestions
         let cmd = Command::new(&[NS.to_owned(), "crop".to_owned()], "Crops").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:use"));

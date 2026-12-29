@@ -75,6 +75,34 @@ pub struct Saved {
     pub elapsed: u64,
     #[serde(default)]
     pub starter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csv_order: Option<u64>,
+}
+
+// Stable order check over parsed coordinates. Formatting and comments do not
+// change a selection. Old saves have no check and still use their original index.
+fn csv_order(points: &[(i32, i32)]) -> u64 {
+    let mut sum = points.len() as u64;
+    for &(x, z) in points {
+        let pair = (x as u32 as u64) << 32 | z as u32 as u64;
+        sum = sum.wrapping_mul(0x9e37_79b1_85eb_ca87).wrapping_add(pair);
+    }
+    sum
+}
+
+impl Saved {
+    pub fn can_resume(&self, csv: &[(i32, i32)]) -> bool {
+        let s = &self.selection;
+        let limit = crate::args::MAX_BLOCKS;
+        if self.processed > self.index || ![s.cx, s.cz, s.rx, s.rz].iter().all(|v| v.abs() <= limit) || s.rx < 0.0 || s.rz < 0.0 {
+            return false;
+        }
+        if s.pattern == Pattern::Csv {
+            !csv.is_empty() && self.index <= csv.len() as u64 && self.processed == self.index && self.csv_order.is_none_or(|v| v == csv_order(csv))
+        } else {
+            self.csv_order.is_none() && self.index <= pattern::area(s.geometry().chunk_bounds()) && self.processed <= s.total(csv)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +135,7 @@ pub struct Task {
     pub sel: Selection,
     shape: Shape,
     csv: bool,
+    csv_order: Option<u64>,
     positions: Positions,
     next_index: u64,
     peek: Option<(u64, (i32, i32))>,
@@ -127,16 +156,15 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn new(sel: Selection, csv: &[(i32, i32)], saved: Option<&Saved>) -> Task {
+    pub fn new(sel: Selection, csv: Vec<(i32, i32)>, saved: Option<&Saved>) -> Task {
         let shape = sel.geometry();
-        let mut positions = pattern::positions(sel.pattern, shape.chunk_bounds(), sel.center_chunk(), csv);
         let index = saved.map_or(0, |s| s.index);
-        if index > 0 {
-            let _ = positions.nth(index as usize - 1);
-        }
-        let total = sel.total(csv);
+        let total = sel.total(&csv);
+        let order = (sel.pattern == Pattern::Csv).then(|| csv_order(&csv));
+        let positions = pattern::positions_from(sel.pattern, shape.chunk_bounds(), sel.center_chunk(), csv, index);
         Task {
             csv: sel.pattern == Pattern::Csv,
+            csv_order: order,
             shape,
             positions,
             next_index: index,
@@ -198,9 +226,9 @@ impl Task {
         let mut chunks = vec![(x, z)];
         let mut end = i + 1;
         let mut dir: Option<(i32, i32)> = None;
-        let mut free = usize::MAX;
-        while chunks.len() < limits.max_strip {
-            let Next::Pos(j, (nx, nz)) = self.next_pos(&mut free) else { break };
+        let room = limits.max_in_flight.saturating_sub(self.inflight_chunks);
+        while chunks.len() < limits.max_strip.min(room) {
+            let Next::Pos(j, (nx, nz)) = self.next_pos(budget) else { break };
             let (lx, lz) = *chunks.last().unwrap_or(&(x, z));
             let step = (nx - lx, nz - lz);
             let unit = matches!(step, (1, 0) | (-1, 0) | (0, 1) | (0, -1));
@@ -272,6 +300,13 @@ impl Task {
                         issued += 1;
                     } else {
                         self.extra_done += s.count;
+                        // A delayed ticket may sit in front of a long loaded
+                        // stretch. Store the stretch as one committed range.
+                        if let Some(last) = self.inflight.back_mut().filter(|prev| prev.done) {
+                            last.count += s.count;
+                            last.end_index = s.end_index;
+                            continue;
+                        }
                     }
                     self.inflight.push_back(s);
                 }
@@ -310,7 +345,7 @@ impl Task {
     }
 
     pub fn elapsed(&self) -> u64 {
-        self.elapsed_before + self.started.elapsed().as_secs()
+        self.elapsed_before.saturating_add(self.started.elapsed().as_secs())
     }
 
     /// Chunks per second over the last 30 seconds (since the start until there are two samples).
@@ -339,6 +374,7 @@ impl Task {
             processed: self.committed_processed,
             elapsed: self.elapsed(),
             starter: self.starter.clone(),
+            csv_order: self.csv_order,
         }
     }
 }
@@ -394,7 +430,7 @@ mod tests {
     const L: Limits = Limits { max_in_flight: 64, max_strips_per_tick: 8, max_strip: 32, scan_budget: 4096, retry_secs: 120 };
 
     fn run(sel: Selection, host: &Fake) -> (u64, usize) {
-        let mut t = Task::new(sel, &[], None);
+        let mut t = Task::new(sel, Vec::new(), None);
         for n in 0..100_000 {
             host.step();
             if t.tick(host, &L) {
@@ -442,7 +478,7 @@ mod tests {
         let mut sel = Selection::new("world".into());
         sel.rx = 400.0;
         let total = sel.total(&[]);
-        let mut t = Task::new(sel.clone(), &[], None);
+        let mut t = Task::new(sel.clone(), Vec::new(), None);
         for _ in 0..40 {
             host.step();
             t.tick(&host, &L);
@@ -450,7 +486,7 @@ mod tests {
         t.abort(&host);
         let saved = t.saved();
         assert!(saved.processed > 0 && saved.processed < total);
-        let mut t2 = Task::new(sel, &[], Some(&saved));
+        let mut t2 = Task::new(sel, Vec::new(), Some(&saved));
         let mut finished = false;
         for _ in 0..100_000 {
             host.step();
@@ -465,15 +501,48 @@ mod tests {
     }
 
     #[test]
+    fn changed_or_missing_csv_is_not_a_finished_job() {
+        let mut sel = Selection::new("world".into());
+        sel.pattern = Pattern::Csv;
+        let csv = [(1, 2), (3, 4)];
+        let task = Task::new(sel, csv.to_vec(), None);
+        let mut saved: Saved = serde_json::from_str(&serde_json::to_string(&task.saved()).unwrap()).unwrap();
+        assert!(saved.can_resume(&csv));
+        assert!(!saved.can_resume(&[]));
+        assert!(!saved.can_resume(&[(3, 4), (1, 2)]));
+        saved.csv_order = None;
+        assert!(saved.can_resume(&csv));
+        saved.index = 3;
+        assert!(!saved.can_resume(&csv));
+        saved.index = 0;
+        saved.selection.rx = f64::INFINITY;
+        assert!(!saved.can_resume(&csv));
+    }
+
+    #[test]
+    fn a_strip_obeys_both_the_tick_and_the_ticket_limit() {
+        for (scan, limit, want) in [(10, 3, 3), (2, 10, 2), (1, 1, 1)] {
+            let host = Fake::new(50);
+            let mut sel = Selection::new("world".into());
+            sel.pattern = Pattern::Csv;
+            let mut t = Task::new(sel, (0..40).map(|x| (x, 0)).collect::<Vec<_>>(), None);
+            t.tick(&host, &Limits { scan_budget: scan, max_in_flight: limit, max_strip: 64, ..L });
+            assert_eq!(host.forced.borrow().len(), want);
+            t.abort(&host);
+            assert!(host.forced.borrow().is_empty());
+        }
+    }
+
+    #[test]
     fn in_flight_never_exceeds_limit() {
         let host = Fake::new(50);
         let mut sel = Selection::new("world".into());
         sel.rx = 2000.0;
-        let mut t = Task::new(sel, &[], None);
+        let mut t = Task::new(sel, Vec::new(), None);
         for _ in 0..200 {
             host.step();
             t.tick(&host, &L);
-            assert!(host.forced.borrow().len() <= L.max_in_flight + L.max_strip);
+            assert!(host.forced.borrow().len() <= L.max_in_flight);
         }
     }
 }

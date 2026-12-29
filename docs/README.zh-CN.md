@@ -36,7 +36,7 @@ Paper 和 Spigot 的 `.jar` 插件无法在 Pumpkin 上运行，因此这里的�
 
 ## 网站
 
-在 **[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** 浏览插件更方便：输入你用过的 Paper 插件名称，就能找到对应的替代插件；可以按分类筛选，点开任意插件查看详情、命令和 `pumpkin.toml` 权限，也可以单独下载某个插件或下载整套。网页提供英文和泰文。
+**[pk-plugin.mcsv.me](https://pk-plugin.mcsv.me/)** 提供英语和泰语界面。可按插件名称、以前使用的 Paper `.jar` 文件名或命令搜索。在浏览器中收藏插件后，可以一键复制所选插件的 `pumpkin.toml` 权限，也可以分享单个插件的链接、单独下载或下载完整 ZIP。
 
 ## 插件
 
@@ -111,6 +111,12 @@ LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提�
 
 原生的 `pregen` 只链接某一个确切的 Pumpkin 版本。请使用为你所运行的 Pumpkin tag 构建的文件，或在 `Cargo.toml` 中修改 tag 后自行构建。WASM 插件在更新的 Pumpkin 版本上仍可加载。
 
+## 升级到 0.11.0
+
+请先备份 `plugins/data/` 和 `pumpkin.toml`，再替换已安装的插件文件。建议将 Basics、Market、Jobs 以及共享余额或物品的其他插件更新到同一版本。只将 `pumpkin.toml.example` 中需要的权限复制到现有配置文件中。
+
+如果重新加载 TOML 失败，原有设置会继续生效。请修复文件后再重新加载。如果 Login、Claims、Regions 或 Motd 提示无法读取已保存的数据，请从可用的备份恢复相应文件，然后分别使用 `/auth reload`、`/claims reload`、`/rg reload` 或 `/maintenance reload`。删除数据文件可能导致账号或领地保护信息丢失。
+
 ## 须知
 
 - **参数的 Tab 补全已关闭。** 在 Pumpkin 0.2.2 上，当控制台是终端时，WASM 插件的命令补全会让服务器崩溃，所以这些插件都没有注册补全。
@@ -119,8 +125,8 @@ LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提�
 - **CustomItems。** 在 `plugins/data/customitems/items/*.toml` 中描述物品，把图片放进 `textures/`，其他资源包文件放进 `pack/`；`/customitems reload` 会生成 `pack.zip`。插件知道文件位置后玩家才能拿到它：把 `pack.url` 设为你托管文件的链接，或设置 `pack.port` 和 `pack.host` 让插件自己提供下载。配方在插件自己的界面（`/craft`）中制作，原料可以是游戏物品和其他自定义物品：Pumpkin 0.2.2 的工作台只保留配方结果的种类和数量，无法给出自定义物品。物品只在 Java 客户端中显示设计的外观；方块和家具尚未支持。
 - **Models。** 把 Blockbench 项目（`.bbmodel`，图片保存在文件内）放进 `plugins/data/models/models/`，然后运行 `/models reload`；首次启动会写入一个示例，可用 `/models place example` 试试。每组方块会成为一个 item display；名为 `idle`、`walk`、`hurt`、`death` 的动画会自动播放，名为 `h_...` 的组会跟随生物视线转动，`tag_...` 是显示名字的位置，名为 `hitbox` 的方块是可点击的部分。以游戏模型文件无法保存的方式旋转的方块会拆成独立部件；网格（mesh）不会被使用。玩家获取资源包的方式与 CustomItems 相同（`pack.url`，或 `pack.port` 和 `pack.host`），作为第二个资源包。用命令放到生物上的模型会一直存在，直到该生物被卸载；其他插件可以用 JSON 消息请求模型（表格位于 `models/src/plugin.rs` 中 `fn ipc` 的上方）。每移动一根骨骼大约花费服务器 6 微秒；可用 `config.toml` 中的 `update-interval`、`far-distance` 和 `max-updates-per-tick` 加以限制。
 - **Mobs。** 在 `plugins/data/mobs/mobs/*.toml` 中描述生物（首次启动会写入示例）：它基于哪种游戏生物、各项数值、用于替换行为的 `ai`、`hostile`、`equipment`、`drops`、来自 Models 插件的 `model`，以及包含 `on`（`spawn`、`hurt`、`death`、`timer <秒>`、`health <百分比>`）和要执行的 `do` 列表（`message`、`sound`、`particle`、`damage`、`heal`、`effect`、`summon`、`leap`、`ignite`、`teleport`、`animation`、`command`）的 `skills`。`/mobs spawn <mob>` 生成一只，`/mobs spawner add <名称> <mob>` 会在有玩家靠近时保持该地点有生物。生物在 `despawn-range` 范围内有玩家时存在，不会在重启后保留；刷怪点会保留。Pumpkin 0.2.2 不告知是谁伤害了生物，所以掉落物会直接进入最后一次被击中时离该生物最近的玩家的背包（`customitems:<id>` 给出 CustomItems 的物品），生物本身的掉落物仍会掉在地上。
-- **玩法类插件。** Npcs、Furniture、Crates、Pets、Jobs、Quests、Market、Graves、Rewards、Skills、Clans、VeinMiner、Regions、ChatGuard、Cosmetics 和 Crops 首次启动时会在 `plugins/data/<id>/` 写入带注释的配置或示例；金钱使用 Basics。Pumpkin 0.2.2 的限制：插件发送的对话界面到不了客户端，所以 NPC 对话是带按钮的聊天消息；事件给出的是箭而不是射手，所以用弓击杀不计入 Jobs、Quests 和 Skills；VeinMiner 额外挖掉的方块不触发事件，所以 Jobs、Skills 和 BlockLog 看不到，也不计算时运；插件无法把物品掉到地上，所以 VeinMiner、Crops 和各种奖励的物品直接进背包。这 16 个插件已通过测试机器人和控制台测试，但还没有玩家在真实游戏客户端中玩过。
-- **插件之间可以互相配合**（一起安装时）：Basics 的聊天会传到 DiscordLink 和 BlockLog，并先经过 ChatGuard 检查；Placeholders 从 Basics 读取余额、从 Perms 读取前缀、从 Clans 读取标签；WorldTools 的编辑会被 BlockLog 记录；Jobs、Quests 和 Skills 统计同一套行为；NPC 可以提供任务；Furniture、Crates、Cosmetics、Crops 和 Pets 使用 CustomItems 的物品和 Models 的模型；Furniture 和 VeinMiner 遵守 Claims 的领地；在 Login 放行之前所有插件都不会处理该玩家。
+- **玩法类插件。** Npcs、Furniture、Crates、Pets、Jobs、Quests、Market、Graves、Rewards、Skills、Clans、VeinMiner、Regions、ChatGuard、Cosmetics 和 Crops 首次启动时会在 `plugins/data/<id>/` 写入带注释的配置或示例；金钱使用 Basics。Pumpkin 0.2.2 的限制：插件发送的对话界面到不了客户端，所以 NPC 对话是带按钮的聊天消息；事件给出的是箭而不是射手，所以用弓击杀不计入 Jobs、Quests 和 Skills；VeinMiner 额外挖掉的方块不触发事件，所以 Jobs、Skills 和 BlockLog 看不到，也不计算时运；插件无法把物品掉到地上，所以 VeinMiner、Crops 和各种奖励的物品直接进背包。
+- **插件之间可以互相配合**（一起安装时）：Basics 的聊天会传到 DiscordLink 和 BlockLog，并先经过 ChatGuard 检查；Placeholders 从 Basics 读取余额、从 Perms 读取前缀、从 Clans 读取标签；WorldTools 的编辑会被 BlockLog 记录；Jobs、Quests 和 Skills 统计同一套行为；NPC 可以提供任务；Furniture、Crates、Cosmetics、Crops 和 Pets 使用 CustomItems 的物品和 Models 的模型；Furniture、Crops 和 VeinMiner 在修改方块前会检查 Claims 和 Regions 的权限；在 Login 放行之前所有插件都不会处理该玩家。
 
 ## 构建
 
@@ -143,9 +149,10 @@ Pumpkin 的版本固定在 workspace 的 `Cargo.toml` 中。要使用更新的 P
 | `scripts/particle-table.py` | 从固定 Pumpkin tag 的 WIT 文件生成 `common/src/particles.rs`（粒子名称） |
 | `tools/mcbot/` | 用于测试的无界面 Minecraft 26.3 客户端：进入服务器，运行命令和移动脚本，打印服务器发送的内容 |
 | `scripts/console-smoke.py` | 像托管面板那样，向作为真实终端的 Pumpkin 控制台输入命令 |
-| `scripts/publish.sh` | MCSV 为自家托管运行的发布关卡：测试、发布构建、在真实服务器程序上加载、控制台测试 |
+| `scripts/publish.sh` | `--catalog-only` 会检查公开发布的插件。`scripts/stage-build.py` 先安装经过检查的文件，再切换清单 |
+| `scripts/package-release.py` | 将公开构建与权限示例和校验和一起打包。可以在本地运行 `python3 scripts/test-release.py` 验证打包和发布流程 |
 | `scripts/og-image.html`, `scripts/og-image.sh` | 网页分享图片（`site/og.jpg`）和 PNG 图标的源文件与渲染脚本 |
-| `site/` | pk-plugin.mcsv.me 网页：纯 HTML、CSS 和 JavaScript，没有构建步骤。`site/img/` 中的插件美术归 MCSV 所有，不在 MIT 许可范围内；字体是 OFL 许可的 Playpen Sans Thai（`site/fonts/OFL.txt`） |
+| `site/` | pk-plugin.mcsv.me 是用 HTML、CSS 和 JavaScript 编写的静态网站。`site/img/` 中的图片归 MCSV 所有，不在 MIT 许可范围内。Playpen Sans Thai 和 Sarabun 采用 OFL 许可（`site/fonts/license.txt`） |
 | `docs/` | 本 README 的泰语、简体中文和日语版本及其图片 |
 
 ## 由 MCSV 制作

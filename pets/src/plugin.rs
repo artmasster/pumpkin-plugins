@@ -29,7 +29,8 @@ use crate::defs::{self, Config, Keys, NS, Note, Owner, Pet};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const P: &str = "&8[&bPets&8]&r ";
 const FILE: &str = "players.json";
-const PAGE: usize = 45;
+const PREV: i16 = 45;
+const NEXT: i16 = 53;
 const SLOT_OFF: i16 = 49;
 
 struct Live {
@@ -41,6 +42,7 @@ struct Live {
 }
 
 enum Act {
+    Browse { player: String, page: usize },
     Call { player: String, pet: String },
     Dismiss { player: String },
     Ride { player: String },
@@ -57,11 +59,10 @@ struct State {
     /// Keys each rider holds.
     keys: HashMap<String, Keys>,
     /// Players with the `/pets` window open.
-    wins: BTreeSet<String>,
+    wins: HashMap<String, defs::Page>,
     acts: Vec<Act>,
     models: Option<BTreeSet<String>>,
     tick: u64,
-    dirty: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -78,24 +79,12 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn load() -> (Config, Vec<Pet>, Vec<Note>) {
-    let cfg = c::load_config::<Config>("config.toml").cleaned();
+fn load() -> Result<(Config, Vec<Pet>, Vec<Note>), String> {
+    let cfg = c::try_config::<Config>("config.toml")?.cleaned();
     let mut notes = Vec::new();
-    let first = !c::data_path("pets").exists();
-    let _ = std::fs::create_dir_all(c::data_path("pets"));
-    if first {
-        let _ = std::fs::write(c::data_path("pets/example.toml"), defs::EXAMPLE);
-    }
-    let mut names: Vec<String> = std::fs::read_dir(c::data_path("pets")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.ends_with(".toml")).collect()).unwrap_or_default();
-    names.sort();
-    let mut all = Vec::new();
-    for name in names {
-        let file = format!("pets/{name}");
-        match std::fs::read_to_string(c::data_path(&file)) {
-            Ok(text) => all.extend(defs::parse_pets(&file, &text, &mut notes)),
-            Err(_) => notes.push(Note::new(&file, "อ่านไฟล์ไม่ได้", "cannot be read")),
-        }
-    }
+    let all = c::files::definitions(&c::data_path("pets"), defs::EXAMPLE, |file, table| {
+        defs::from_table(file, table, &mut notes)
+    })?;
     let mut list = defs::merge_pets(all, &mut notes);
     list.retain(|p| {
         let ok = c::tables::entity_type(&p.kind).is_some();
@@ -104,7 +93,7 @@ fn load() -> (Config, Vec<Pet>, Vec<Note>) {
         }
         ok
     });
-    (cfg, list, notes)
+    Ok((cfg, list, notes))
 }
 
 fn find<'a>(list: &'a [Pet], id: &str) -> Option<&'a Pet> {
@@ -122,10 +111,25 @@ fn shown_name(st: &State, owner: &str, pet: &Pet, player_name: &str) -> String {
     given.unwrap_or_else(|| format!("{} &7({player_name})", pet.name))
 }
 
-fn spawn(st: &mut State, p: &Player, pet: &Pet) {
+fn change(st: &mut State, owner: &str, edit: impl FnOnce(&mut Owner)) -> bool {
+    let old = st.owners.get(owner).cloned();
+    let mut next = old.clone().unwrap_or_default();
+    edit(&mut next);
+    if old.as_ref() == Some(&next) || (old.is_none() && next == Owner::default()) { return true; }
+    st.owners.insert(owner.to_owned(), next);
+    if c::save_json(FILE, &st.owners) { return true; }
+    if let Some(old) = old { st.owners.insert(owner.to_owned(), old); } else { st.owners.remove(owner); }
+    false
+}
+
+fn spawn(st: &mut State, p: &Player, pet: &Pet) -> bool {
     let owner = c::game::key(p);
+    let Some(kind) = c::tables::entity_type(&pet.kind) else { return false };
+    if !change(st, &owner, |o| o.out = Some(pet.id.clone())) {
+        c::tell(p, &c::save_error(st.cfg.thai()));
+        return false;
+    }
     despawn(st, &owner);
-    let Some(kind) = c::tables::entity_type(&pet.kind) else { return };
     let pos = p.get_position();
     let entity = p.get_world().spawn_entity(kind, pos);
     c::game::mark(&entity, NS);
@@ -149,8 +153,7 @@ fn spawn(st: &mut State, p: &Player, pet: &Pet) {
     });
     st.by_entity.insert(id, owner.clone());
     st.lives.insert(owner.clone(), Live { pet: pet.id.clone(), entity, id, mob, model });
-    st.owners.entry(owner).or_default().out = Some(pet.id.clone());
-    st.dirty = true;
+    true
 }
 
 fn despawn(st: &mut State, owner: &str) {
@@ -180,6 +183,10 @@ fn tend(st: &mut State, server: &Server) {
             despawn(st, &owner);
             continue;
         };
+        if tick.is_multiple_of(100) && !may_have(&p, &pet) {
+            despawn(st, &owner);
+            continue;
+        }
         let ridden = live.entity.get_passengers().iter().any(|e| e.get_id() == p.as_entity().get_id());
         if ridden {
             let k = st.keys.get(&owner).copied().unwrap_or_default();
@@ -217,15 +224,18 @@ fn tend(st: &mut State, server: &Server) {
 
 // ---- the window --------------------------------------------------------------------
 
-fn open(st: &mut State, p: &Player) {
+fn open(st: &mut State, p: &Player, page: usize) {
     let th = st.cfg.thai();
     let me = c::game::key(p);
-    let gui = Gui::new(Screen::Generic9x6, c::color(if th { "&8สัตว์เลี้ยง" } else { "&8Pets" }));
+    let pets: Vec<_> = st.list.iter().filter(|pet| may_have(p, pet)).collect();
+    let page = defs::Page::from_ids(pets.iter().map(|pet| pet.id.as_str()), page);
+    let title = if th { "&8สัตว์เลี้ยง" } else { "&8Pets" };
+    let gui = Gui::new(Screen::Generic9x6, c::color(&format!("{title} {}/{}", page.number + 1, page.total)));
     gui.set_allow_grab_items(false);
     gui.set_allow_put_items(false);
     let inv = gui.get_inventory();
     let out = st.lives.get(&me).map(|l| l.pet.clone());
-    for (i, pet) in st.list.iter().filter(|pet| may_have(p, pet)).take(PAGE).enumerate() {
+    for (i, pet) in pets.iter().skip(page.number * defs::PAGE).take(defs::PAGE).enumerate() {
         let on = out.as_deref() == Some(pet.id.as_str());
         let mut lore = Vec::new();
         if pet.rideable {
@@ -246,19 +256,26 @@ fn open(st: &mut State, p: &Player) {
     if out.is_some() {
         inv.set_item(SLOT_OFF as u32, Some(c::game::button("minecraft:barrier", if th { "&cเก็บสัตว์เลี้ยง" } else { "&cPut your pet away" }, &[])));
     }
-    st.wins.insert(me);
+    if page.number > 0 {
+        inv.set_item(PREV as u32, Some(c::game::button("minecraft:arrow", if th { "&eหน้าก่อน" } else { "&ePrevious" }, &[])));
+    }
+    if page.number + 1 < page.total {
+        inv.set_item(NEXT as u32, Some(c::game::button("minecraft:arrow", if th { "&eหน้าถัดไป" } else { "&eNext" }, &[])));
+    }
     p.open_gui(gui);
+    st.wins.insert(me, page);
 }
 
 fn on_window_click(st: &mut State, p: &Player, slot: i16) -> bool {
     let me = c::game::key(p);
-    if !st.wins.contains(&me) {
-        return false;
-    }
-    let usable: Vec<String> = st.list.iter().filter(|pet| may_have(p, pet)).take(PAGE).map(|pet| pet.id.clone()).collect();
+    let Some(page) = st.wins.get(&me) else { return false };
     if slot == SLOT_OFF {
         st.acts.push(Act::Dismiss { player: me });
-    } else if let Some(id) = usize::try_from(slot).ok().and_then(|s| usable.get(s)) {
+    } else if slot == PREV && page.number > 0 {
+        st.acts.push(Act::Browse { player: me, page: page.number - 1 });
+    } else if slot == NEXT && page.number + 1 < page.total {
+        st.acts.push(Act::Browse { player: me, page: page.number + 1 });
+    } else if let Some(id) = usize::try_from(slot).ok().and_then(|s| page.ids.get(s)) {
         let out = st.lives.get(&me).is_some_and(|l| l.pet == *id);
         st.acts.push(if out { Act::Dismiss { player: me } } else { Act::Call { player: me, pet: id.clone() } });
     }
@@ -289,33 +306,42 @@ fn on_tick(server: Server) {
     let th = st.cfg.thai();
     for a in std::mem::take(&mut st.acts) {
         match a {
+            Act::Browse { player, page } => {
+                if st.wins.contains_key(&player) && let Some(p) = c::game::online(&server, &player) {
+                    open(st, &p, page);
+                }
+            }
             Act::Call { player, pet } => {
                 let (Some(p), Some(pet)) = (c::game::online(&server, &player), find(&st.list, &pet).cloned()) else { continue };
                 if !may_have(&p, &pet) {
                     continue;
                 }
-                spawn(st, &p, &pet);
+                if !spawn(st, &p, &pet) { continue; }
                 c::action_bar(&p, &msg(th, &format!("&aเรียก {} &aแล้ว", pet.name), &format!("&a{} &ais out", pet.name)));
-                if st.wins.contains(&player) {
-                    open(st, &p);
+                if let Some(page) = st.wins.get(&player).map(|w| w.number) {
+                    open(st, &p, page);
                 }
             }
             Act::Dismiss { player } => {
-                despawn(st, &player);
-                if let Some(o) = st.owners.get_mut(&player) {
-                    o.out = None;
+                if !change(st, &player, |o| o.out = None) {
+                    if let Some(p) = c::game::online(&server, &player) { c::tell(&p, &c::save_error(th)); }
+                    continue;
                 }
-                st.dirty = true;
-                if let Some(p) = c::game::online(&server, &player)
-                    && st.wins.contains(&player)
-                {
-                    open(st, &p);
+                despawn(st, &player);
+                if let Some(p) = c::game::online(&server, &player) {
+                    c::action_bar(&p, &msg(th, "&7เก็บแล้ว", "&7Put away"));
+                    if let Some(page) = st.wins.get(&player).map(|w| w.number) {
+                        open(st, &p, page);
+                    }
                 }
             }
             Act::Ride { player } => {
                 let Some(p) = c::game::online(&server, &player) else { continue };
                 let Some(live) = st.lives.get(&player) else { continue };
-                if find(&st.list, &live.pet).is_some_and(|pet| pet.rideable) && p.as_entity().get_vehicle().is_none() {
+                if find(&st.list, &live.pet).is_some_and(|pet| pet.rideable && may_have(&p, pet))
+                    && live.entity.get_world().get_dimension() == p.get_world().get_dimension()
+                    && c::game::dist2(live.entity.get_position(), p.get_position()) <= 36.0
+                    && p.as_entity().get_vehicle().is_none() {
                     if let Some(mob) = &live.mob {
                         mob.stop_navigation();
                     }
@@ -326,9 +352,6 @@ fn on_tick(server: Server) {
     }
     if tick >= 40 {
         tend(st, &server);
-    }
-    if st.dirty && tick % 600 == 0 && c::save_json(FILE, &st.owners) {
-        st.dirty = false;
     }
 }
 
@@ -450,7 +473,7 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
     match w.first().map(|s| s.to_ascii_lowercase()).as_deref() {
         None => {
             let Some(p) = me else { return in_game() };
-            open(st, &p);
+            open(st, &p, 0);
             Vec::new()
         }
         Some("call") => {
@@ -466,20 +489,20 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
         Some("dismiss" | "away") => {
             let Some(p) = me else { return in_game() };
             st.acts.push(Act::Dismiss { player: c::game::key(&p) });
-            vec![msg(th, "&7เก็บแล้ว", "&7Put away")]
+            Vec::new()
         }
         Some("name") => {
             let Some(p) = me else { return in_game() };
             let k = c::game::key(&p);
             let Some(id) = st.lives.get(&k).map(|l| l.pet.clone()) else { return vec![msg(th, "&cเรียกสัตว์เลี้ยงออกมาก่อน", "&cCall a pet out first")] };
             let name: String = w[1..].join(" ").chars().take(48).collect();
-            let owner = st.owners.entry(k.clone()).or_default();
-            if name.is_empty() || name.eq_ignore_ascii_case("none") {
-                owner.names.remove(&id);
-            } else {
-                owner.names.insert(id.clone(), name);
-            }
-            st.dirty = true;
+            if !change(st, &k, |owner| {
+                if name.is_empty() || name.eq_ignore_ascii_case("none") {
+                    owner.names.remove(&id);
+                } else {
+                    owner.names.insert(id.clone(), name);
+                }
+            }) { return vec![c::save_error(th)]; }
             if let Some(pet) = find(&st.list, &id).cloned() {
                 let shown = shown_name(st, &k, &pet, &p.get_name());
                 if let Some(live) = st.lives.get(&k) {
@@ -495,7 +518,10 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
             out
         }
         Some("reload") if admin => {
-            let (cfg, list, notes) = load();
+            let (cfg, list, notes) = match load() {
+                Ok(next) => next,
+                Err(e) => return vec![c::reload_error(th, &e)],
+            };
             let out: Vec<String> = st.lives.keys().cloned().collect();
             for o in &out {
                 despawn(st, o);
@@ -560,8 +586,8 @@ impl Plugin for Pets {
         c::init_data_dir(context.get_data_folder());
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Have pets".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Manage pets".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
-        let (cfg, list, notes) = load();
-        let owners: HashMap<String, Owner> = c::load_json(FILE).unwrap_or_default();
+        let (cfg, list, notes) = load()?;
+        let owners: HashMap<String, Owner> = c::load_state(FILE)?;
         c::log_info(&format!("{} pet(s){}", list.len(), if notes.is_empty() { String::new() } else { format!(", {} thing(s) to look at (/pets list)", notes.len()) }));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State {
             cfg,
@@ -571,11 +597,10 @@ impl Plugin for Pets {
             lives: HashMap::new(),
             by_entity: HashMap::new(),
             keys: HashMap::new(),
-            wins: BTreeSet::new(),
+            wins: HashMap::new(),
             acts: Vec::new(),
             models: None,
             tick: 0,
-            dirty: false,
         });
         let cmd = Command::new(&[NS.to_owned(), "pet".to_owned()], "Pets").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));
         context.register_command(cmd, &format!("{NS}:use"));
@@ -601,7 +626,6 @@ impl Plugin for Pets {
             for o in out {
                 despawn(st, &o);
             }
-            c::save_json(FILE, &st.owners);
         }
         Ok(())
     }

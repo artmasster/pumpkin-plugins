@@ -39,8 +39,8 @@ const SLOT_NO: u32 = 15;
 enum View {
     Browse { page: usize, ids: Vec<u64> },
     Confirm { id: u64, back: usize },
-    Mine { ids: Vec<u64> },
-    Box,
+    Mine { page: usize, ids: Vec<u64> },
+    Box { page: usize },
 }
 
 struct Win {
@@ -74,14 +74,46 @@ fn msg(th: bool, thai: &str, english: &str) -> String {
     format!("{P}{}", if th { thai } else { english })
 }
 
-fn save(st: &State) {
-    if !c::save_json(FILE, &st.book) {
-        c::log_info("could not write market.json");
+fn save(st: &State) -> bool {
+    c::save_json(FILE, &st.book)
+}
+
+fn commit(st: &mut State, next: Book) -> bool {
+    if !c::save_json(FILE, &next) {
+        return false;
     }
+    st.book = next;
+    true
+}
+
+/// A failed acknowledgement write can replay the request on the next
+/// startup. Basics recognizes the receipt and does not pay it twice.
+fn settle(st: &mut State, k: &str) -> bool {
+    let Some((name, amount)) = st.book.owed.get(k) else { return true };
+    let id = st.book.receipts.get(k).copied().unwrap_or_default();
+    if !c::game::money::settle(name, k, *amount, &format!("market-{id}")) {
+        return false;
+    }
+    st.book.owed.remove(k);
+    st.book.receipts.remove(k);
+    save(st);
+    true
+}
+
+fn refund(st: &mut State, p: &Player, amount: f64) -> String {
+    let th = st.cfg.thai();
+    if amount > 0.0 && c::game::money::deposit(&p.get_name(), amount).is_none() {
+        st.book.owe(&c::game::key(p), &p.get_name(), amount);
+        save(st);
+        return msg(th, "&cบันทึกตลาดไม่ได้ เงินรอคืน กรุณาแจ้งผู้ดูแล", "&cMarket save failed. Refund pending, please tell an admin.");
+    }
+    c::save_error(th)
 }
 
 fn stack_of(item: &str, count: u8) -> Option<ItemStack> {
-    c::make_stack(&c::items::decode(item), count)
+    let decoded = c::items::decode(item);
+    if decoded.lossy { return None; }
+    c::make_stack(&decoded, count)
 }
 
 fn left(th: bool, secs: u64) -> String {
@@ -106,7 +138,8 @@ fn browse(st: &mut State, p: &Player, page: usize) {
     let page = page.min(total - 1);
     let (gui, inv) = open_window(&format!("{} &8{}/{}", if th { "&8ตลาด" } else { "&8Market" }, page + 1, total), true);
     let mut ids = Vec::new();
-    for (slot, l) in st.book.page(page, PER_PAGE).into_iter().enumerate() {
+    for l in st.book.page(page, PER_PAGE) {
+        let slot = ids.len();
         let Some(stack) = stack_of(&l.item, l.count) else { continue };
         stack.add_lore(c::game::upright("&8----------"));
         stack.add_lore(c::game::upright(&format!("&f{} &a{}", if th { "ราคา" } else { "Price" }, st.cfg.money(l.price))));
@@ -144,37 +177,53 @@ fn confirm(st: &mut State, p: &Player, id: u64, back: usize) {
     p.open_gui(gui);
 }
 
-fn mine(st: &mut State, p: &Player) {
+fn personal_window(title: &str, page: usize, len: usize, th: bool) -> (Gui, Inventory, usize) {
+    let total = len.div_ceil(PER_PAGE).max(1);
+    let page = page.min(total - 1);
+    let (gui, inv) = open_window(&format!("{title} &8{}/{}", page + 1, total), true);
+    inv.set_item(SLOT_BOX, Some(c::game::button("minecraft:chest", if th { "&eกลับตลาด" } else { "&eBack to market" }, &[])));
+    inv.set_item(SLOT_PREV, Some(c::game::button("minecraft:arrow", match (th, page == 0) {
+        (true, true) => "&eกลับตลาด", (true, false) => "&eหน้าก่อน",
+        (false, true) => "&eBack to market", (false, false) => "&ePrevious page",
+    }, &[])));
+    if page + 1 < total {
+        inv.set_item(SLOT_NEXT, Some(c::game::button("minecraft:arrow", if th { "&eหน้าถัดไป" } else { "&eNext page" }, &[])));
+    }
+    (gui, inv, page)
+}
+
+fn mine(st: &mut State, p: &Player, page: usize) {
     let th = st.cfg.thai();
     let me = c::game::key(p);
     let now = c::now_secs();
-    let (gui, inv) = open_window(if th { "&8ของที่ฉันลงขาย" } else { "&8My listings" }, true);
+    let entries: Vec<_> = st.book.listings.iter().filter(|l| l.seller == me).collect();
+    let (gui, inv, page) = personal_window(if th { "&8ของที่ฉันลงขาย" } else { "&8My listings" }, page, entries.len(), th);
     let mut ids = Vec::new();
-    for (slot, l) in st.book.listings.iter().filter(|l| l.seller == me).take(PER_PAGE).enumerate() {
+    for l in entries.into_iter().skip(page * PER_PAGE).take(PER_PAGE) {
         let Some(stack) = stack_of(&l.item, l.count) else { continue };
+        let slot = ids.len();
         stack.add_lore(c::game::upright(&format!("&f{} &a{}", if th { "ราคา" } else { "Price" }, st.cfg.money(l.price))));
         stack.add_lore(c::game::upright(&format!("&7{} {}", if th { "เหลือเวลา" } else { "Ends in" }, left(th, l.ends.saturating_sub(now)))));
         stack.add_lore(c::game::upright(if th { "&cคลิกเพื่อเอาคืน" } else { "&cClick to take it back" }));
         inv.set_item(slot as u32, Some(stack));
         ids.push(l.id);
     }
-    inv.set_item(SLOT_PREV, Some(c::game::button("minecraft:arrow", if th { "&eกลับ" } else { "&eBack" }, &[])));
-    st.wins.insert(me, Win { view: View::Mine { ids }, inv });
+    st.wins.insert(me, Win { view: View::Mine { page, ids }, inv });
     p.open_gui(gui);
 }
 
-fn boxed(st: &mut State, p: &Player) {
+fn boxed(st: &mut State, p: &Player, page: usize) {
     let th = st.cfg.thai();
     let me = c::game::key(p);
-    let (gui, inv) = open_window(if th { "&8กล่องรับของคืน" } else { "&8Returned items" }, true);
-    for (slot, b) in st.book.boxes.get(&me).map(Vec::as_slice).unwrap_or_default().iter().take(PER_PAGE).enumerate() {
+    let contents = st.book.boxes.get(&me).map(Vec::as_slice).unwrap_or_default();
+    let (gui, inv, page) = personal_window(if th { "&8กล่องรับของคืน" } else { "&8Returned items" }, page, contents.len(), th);
+    for (slot, b) in contents.iter().skip(page * PER_PAGE).take(PER_PAGE).enumerate() {
         if let Some(stack) = stack_of(&b.item, b.count) {
-            stack.add_lore(c::game::upright(if th { "&eคลิกเพื่อรับ" } else { "&eClick to take it" }));
+            stack.add_lore(c::game::upright(if th { "&eคลิกเพื่อรับ" } else { "&eClick to collect" }));
             inv.set_item(slot as u32, Some(stack));
         }
     }
-    inv.set_item(SLOT_PREV, Some(c::game::button("minecraft:arrow", if th { "&eกลับ" } else { "&eBack" }, &[])));
-    st.wins.insert(me, Win { view: View::Box, inv });
+    st.wins.insert(me, Win { view: View::Box { page }, inv });
     p.open_gui(gui);
 }
 
@@ -195,12 +244,17 @@ fn buy(st: &mut State, server: &Server, p: &Player, id: u64) {
         c::tell(p, &msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first"));
         return;
     }
-    let Some(stack) = stack_of(&l.item, l.count) else {
+    let Some(_) = stack_of(&l.item, l.count) else {
         c::tell(p, &msg(th, "&cเซิร์ฟนี้ไม่มีไอเท็มนี้แล้ว", "&cThis server has no such item any more"));
         return;
     };
     let Some(payout) = st.cfg.payout(l.price) else {
         c::tell(p, &msg(th, "&cตรวจสอบราคาและภาษีตลาด", "&cCheck the market price and sales tax"));
+        return;
+    };
+    let now = c::now_secs();
+    let Some(next) = st.book.purchase(id, &me, now, payout) else {
+        c::tell(p, &msg(th, "&cรายการนี้หมดเวลาแล้ว", "&cThis listing has expired"));
         return;
     };
     match c::game::money::withdraw(&p.get_name(), l.price) {
@@ -214,31 +268,47 @@ fn buy(st: &mut State, server: &Server, p: &Player, id: u64) {
             return;
         }
     }
-    st.book.take(id);
-    if !c::game::give_stack(p, stack) {
-        // Checked above; never lose what was paid for
-        st.book.boxes.entry(me.clone()).or_default().push(Boxed { item: l.item.clone(), count: l.count });
+    if !commit(st, next) {
+        c::tell(p, &refund(st, p, l.price));
+        return;
     }
-    if c::game::money::deposit(&l.seller_name, payout).is_none() {
-        st.book.owe(&l.seller, &l.seller_name, payout);
+    let paid = settle(st, &l.seller);
+    let at = st.book.boxes[&me].len() - 1;
+    if !collect(st, p, &me, at) {
+        c::tell(p, &msg(th, "&eรับของที่ซื้อไว้ได้ที่ /market box", "&eCollect your purchase with /market box"));
     }
-    st.book.sales += 1;
-    save(st);
     c::tell(p, &msg(th, &format!("&aซื้อแล้วในราคา {}", st.cfg.money(l.price)), &format!("&aBought for {}", st.cfg.money(l.price))));
     if let Some(seller) = c::game::online(server, &l.seller) {
-        c::tell(&seller, &msg(th, &format!("&a{} ซื้อของของคุณ ได้ {}", p.get_name(), st.cfg.money(payout)), &format!("&a{} bought your item: you got {}", p.get_name(), st.cfg.money(payout))));
+        let (thai, english) = if paid { ("ได้รับ", "paid") } else { ("รอจ่าย", "payment pending") };
+        c::tell(&seller, &msg(th, &format!("&a{} ซื้อของของคุณ {thai} {}", p.get_name(), st.cfg.money(payout)),
+            &format!("&a{} bought your item, {english} {}", p.get_name(), st.cfg.money(payout))));
     }
 }
 
-/// Put a listing or a boxed item back into the player's inventory.
-fn take_back(st: &mut State, p: &Player, item: &str, count: u8) -> bool {
+/// Choose the slot before saving. An unreadable item or failed write
+/// must stay claimable without granting a second copy.
+fn take_back(st: &mut State, p: &Player, item: &str, count: u8, next: Book) -> bool {
     let th = st.cfg.thai();
-    let Some(stack) = stack_of(item, count) else { return false };
-    if !c::game::give_stack(p, stack) {
-        c::tell(p, &msg(th, "&cกระเป๋าเต็ม ต้องมีช่องว่างก่อน", "&cYour inventory is full: make room first"));
+    let Some(stack) = stack_of(item, count) else {
+        c::tell(p, &msg(th, "&cอ่านข้อมูลไอเท็มไม่ได้", "&cCould not read this item"));
+        return false;
+    };
+    let Some(slot) = (0u8..36).find(|i| c::game::is_empty(&p.get_inventory_item(*i))) else {
+        c::tell(p, &c::game::DeliveryError::Full.message(th));
+        return false;
+    };
+    if !commit(st, next) {
+        c::tell(p, &c::save_error(th));
         return false;
     }
+    p.set_inventory_item(slot, Some(stack));
     true
+}
+
+fn collect(st: &mut State, p: &Player, owner: &str, index: usize) -> bool {
+    let mut next = st.book.clone();
+    let Some(b) = next.remove_boxed(owner, index) else { return false };
+    take_back(st, p, &b.item, b.count, next)
 }
 
 fn click(st: &mut State, server: &Server, p: &Player, slot: i16) {
@@ -249,8 +319,8 @@ fn click(st: &mut State, server: &Server, p: &Player, slot: i16) {
         View::Browse { page, ids } => match slot {
             SLOT_PREV if page > 0 => browse(st, p, page - 1),
             SLOT_NEXT => browse(st, p, page + 1),
-            SLOT_MINE => mine(st, p),
-            SLOT_BOX => boxed(st, p),
+            SLOT_MINE => mine(st, p, 0),
+            SLOT_BOX => boxed(st, p, 0),
             s if (s as usize) < ids.len() => confirm(st, p, ids[s as usize], page),
             _ => {}
         },
@@ -262,34 +332,26 @@ fn click(st: &mut State, server: &Server, p: &Player, slot: i16) {
             SLOT_NO => browse(st, p, back),
             _ => {}
         },
-        View::Mine { ids } => match slot {
-            SLOT_PREV => browse(st, p, 0),
+        View::Mine { page, ids } => match slot {
+            SLOT_PREV if page > 0 => mine(st, p, page - 1),
+            SLOT_PREV | SLOT_BOX => browse(st, p, 0),
+            SLOT_NEXT => mine(st, p, page + 1),
             s if (s as usize) < ids.len() => {
-                if let Some(l) = st.book.listings.iter().find(|l| l.id == ids[s as usize] && l.seller == me).cloned()
-                    && take_back(st, p, &l.item, l.count)
-                {
-                    st.book.take(l.id);
-                    save(st);
+                let mut next = st.book.clone();
+                if let Some(l) = next.take(ids[s as usize]).filter(|l| l.seller == me) {
+                    take_back(st, p, &l.item, l.count, next);
                 }
-                mine(st, p);
+                mine(st, p, page);
             }
             _ => {}
         },
-        View::Box => match slot {
-            SLOT_PREV => browse(st, p, 0),
+        View::Box { page } => match slot {
+            SLOT_PREV if page > 0 => boxed(st, p, page - 1),
+            SLOT_PREV | SLOT_BOX => browse(st, p, 0),
+            SLOT_NEXT => boxed(st, p, page + 1),
             s if (s as usize) < PER_PAGE => {
-                if let Some(b) = st.book.boxes.get(&me).and_then(|v| v.get(s as usize)).cloned()
-                    && take_back(st, p, &b.item, b.count)
-                {
-                    if let Some(v) = st.book.boxes.get_mut(&me) {
-                        v.remove(s as usize);
-                        if v.is_empty() {
-                            st.book.boxes.remove(&me);
-                        }
-                    }
-                    save(st);
-                }
-                boxed(st, p);
+                collect(st, p, &me, page * PER_PAGE + s as usize);
+                boxed(st, p, page);
             }
             _ => {}
         },
@@ -311,7 +373,10 @@ fn sell(st: &mut State, p: &Player, price: f64, count: Option<u8>) -> String {
     }
     let (Some(stack), Some(text)) = (held, text) else { return String::new() };
     let have = stack.get_count();
-    let n = count.unwrap_or(have).clamp(1, have);
+    let n = count.unwrap_or(have);
+    if n == 0 || n > have || st.book.next_id == u64::MAX {
+        return msg(th, "&cตรวจสอบจำนวนของที่ถืออยู่", "&cCheck the number of items in your hand");
+    }
     let Some(price) = defs::listing_price(price) else {
         return msg(th, "&cราคาขายไม่ถูกต้อง", "&cInvalid listing price");
     };
@@ -325,14 +390,17 @@ fn sell(st: &mut State, p: &Player, price: f64, count: Option<u8>) -> String {
             None => return msg(th, "&cระบบเงิน (Basics) ไม่ตอบ ลองใหม่", "&cThe money plugin (Basics) did not answer: try again"),
         }
     }
+    let mut next = st.book.clone();
+    let id = next.add(&st.cfg, &me, &p.get_name(), text, n, price, c::now_secs());
+    if !commit(st, next) {
+        return refund(st, p, fee);
+    }
     if n >= have {
         inv.set_item_in_hand(Hand::Right, None);
     } else {
         stack.set_count(have - n);
         inv.set_item_in_hand(Hand::Right, Some(stack));
     }
-    let id = st.book.add(&st.cfg, &me, &p.get_name(), text, n, price, c::now_secs());
-    save(st);
     msg(th, &format!("&aลงขายแล้ว (#{id}) ราคา {}{}", st.cfg.money(price), if fee > 0.0 { format!(" ค่าลงขาย {}", st.cfg.money(fee)) } else { String::new() }), &format!("&aListed (#{id}) for {}{}", st.cfg.money(price), if fee > 0.0 { format!(", fee {}", st.cfg.money(fee)) } else { String::new() }))
 }
 
@@ -348,24 +416,21 @@ fn on_tick(server: Server) {
     }
     if st.tick % 1200 == 0 {
         let th = st.cfg.thai();
-        let before: Vec<(String, usize)> = st.book.boxes.iter().map(|(k, v)| (k.clone(), v.len())).collect();
-        if st.book.expire(c::now_secs()) > 0 {
-            for (k, v) in &st.book.boxes {
-                let was = before.iter().find(|(b, _)| b == k).map_or(0, |(_, n)| *n);
-                if v.len() > was
-                    && let Some(p) = c::game::online(&server, k)
-                {
-                    c::tell(&p, &msg(th, "&7ของที่ลงขายหมดเวลาแล้ว รับคืนได้ที่ /market box", "&7A listing ended unsold: take it back with /market box"));
+        let mut next = st.book.clone();
+        if next.expire(c::now_secs()) > 0 {
+            let changed: Vec<_> = next.boxes.iter()
+                .filter(|(key, items)| items.len() > st.book.boxes.get(*key).map_or(0, Vec::len))
+                .map(|(k, _)| k.clone()).collect();
+            if commit(st, next) {
+                for k in changed {
+                    if let Some(p) = c::game::online(&server, &k) {
+                        c::tell(&p, &msg(th, "&7ของที่ลงขายหมดเวลาแล้ว รับคืนได้ที่ /market box", "&7A listing ended unsold: take it back with /market box"));
+                    }
                 }
             }
-            save(st);
         }
-        let owed: Vec<(String, String, f64)> = st.book.owed.iter().map(|(k, (n, a))| (k.clone(), n.clone(), *a)).collect();
-        for (k, name, amount) in owed {
-            if c::game::money::deposit(&name, amount).is_some() {
-                st.book.owed.remove(&k);
-                save(st);
-            }
+        for k in st.book.owed.keys().cloned().collect::<Vec<_>>() {
+            settle(st, &k);
         }
     }
 }
@@ -385,7 +450,9 @@ impl EventHandler<InventoryClickEvent> for OnClick {
             if st.wins.contains_key(&me) {
                 e.cancelled = true;
                 // Next tick: opening the next window from inside the click would close it again
-                st.acts.push(Act::Click { player: me, slot: e.raw_slot });
+                if !st.acts.iter().any(|Act::Click { player, .. }| *player == me) {
+                    st.acts.push(Act::Click { player: me, slot: e.raw_slot });
+                }
             }
         }
         e
@@ -412,7 +479,9 @@ struct OnLeave;
 impl EventHandler<PlayerLeaveEvent> for OnLeave {
     fn handle(&self, _server: Server, e: Data<PlayerLeaveEvent>) -> Data<PlayerLeaveEvent> {
         if let Some(st) = try_lock().as_mut().and_then(|g| g.as_mut()) {
-            st.wins.remove(&c::game::key(&e.player));
+            let me = c::game::key(&e.player);
+            st.wins.remove(&me);
+            st.acts.retain(|Act::Click { player, .. }| *player != me);
         }
         e
     }
@@ -434,30 +503,37 @@ fn run(st: &mut State, sender: &CommandSender, w: &[String]) -> Vec<String> {
         Some("sell") => {
             let Some(p) = me else { return in_game() };
             let Some(price) = w.get(1).and_then(|x| x.replace(',', "").parse::<f64>().ok()) else { return vec![msg(th, "&f/market sell <ราคา> [จำนวน]", "&f/market sell <price> [count]")] };
-            let count = w.get(2).and_then(|n| n.parse::<u8>().ok());
+            let count = match w.get(2).map(|n| n.parse::<u8>()).transpose() {
+                Ok(value) => value,
+                Err(_) => return vec![msg(th, "&cระบุจำนวนเต็มที่ต้องการขาย", "&cSpecify a whole number of items")],
+            };
             vec![sell(st, &p, price, count)]
         }
         Some("mine") => {
             let Some(p) = me else { return in_game() };
-            mine(st, &p);
+            mine(st, &p, 0);
             Vec::new()
         }
         Some("box" | "collect") => {
             let Some(p) = me else { return in_game() };
-            boxed(st, &p);
+            boxed(st, &p, 0);
             Vec::new()
         }
         Some("info") => vec![msg(th, &format!("&fรุ่น {VERSION} &7ลงขายอยู่ {} ชิ้น ขายไปแล้ว {} ครั้ง ค่าลงขาย {}% ภาษีขาย {}%", st.book.listings.len(), st.book.sales, st.cfg.listing_fee * 100.0, st.cfg.sales_tax * 100.0), &format!("&fversion {VERSION} &7{} listed, {} sold, fee {}%, tax {}%", st.book.listings.len(), st.book.sales, st.cfg.listing_fee * 100.0, st.cfg.sales_tax * 100.0))],
         Some("reload") if admin => {
-            st.cfg = c::load_config::<Config>("config.toml").cleaned();
+            st.cfg = match c::reload_config::<Config>(th) {
+                Ok(cfg) => cfg.cleaned(),
+                Err(e) => return vec![e],
+            };
             vec![msg(st.cfg.thai(), "&aอ่านค่าตั้งใหม่แล้ว", "&aSettings read again")]
         }
         Some("remove") if admin => {
             let Some(id) = w.get(1).and_then(|n| n.trim_start_matches('#').parse::<u64>().ok()) else { return vec![msg(th, "&f/market remove <เลข>", "&f/market remove <number>")] };
-            match st.book.take(id) {
+            let mut next = st.book.clone();
+            match next.take(id) {
                 Some(l) => {
-                    st.book.boxes.entry(l.seller.clone()).or_default().push(Boxed { item: l.item, count: l.count });
-                    save(st);
+                    next.boxes.entry(l.seller.clone()).or_default().push(Boxed { item: l.item, count: l.count });
+                    if !commit(st, next) { return vec![c::save_error(th)]; }
                     vec![msg(th, "&aเอาลงแล้ว ของกลับไปที่กล่องของผู้ขาย", "&aTaken down: the item went to the seller's box")]
                 }
                 None => vec![msg(th, "&cไม่มีรายการนี้", "&cNo such listing")],
@@ -515,7 +591,13 @@ impl Plugin for Market {
         let _ = context.register_permission(&Permission { node: format!("{NS}:use"), description: "Buy and sell on the market".into(), default: PermissionDefault::Allow, children: vec![] });
         let _ = context.register_permission(&Permission { node: format!("{NS}:admin"), description: "Take listings down".into(), default: PermissionDefault::Op(PermissionLevel::Two), children: vec![] });
         let cfg = c::load_config::<Config>("config.toml").cleaned();
-        let book: Book = c::load_json(FILE).unwrap_or_default();
+        let mut book: Book = c::load_state(FILE)?;
+        if !book.restore() {
+            return Err(format!("{FILE} (invalid listing or payment)"));
+        }
+        if book.expire(c::now_secs()) > 0 && !c::save_json(FILE, &book) {
+            return Err(format!("{FILE} (could not save expired listings)"));
+        }
         c::log_info(&format!("{} listing(s), {} sale(s) so far", book.listings.len(), book.sales));
         *STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(State { cfg, book, wins: HashMap::new(), acts: Vec::new(), tick: 0 });
         let cmd = Command::new(&[NS.to_owned(), "ah".to_owned()], "Market").execute(Cmd).then(CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(Cmd));

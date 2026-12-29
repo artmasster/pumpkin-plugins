@@ -3,7 +3,7 @@ resolver = "3"
 members = ["common", "pregen", "bedrock","basics", "tablist", "worldtools", "blocklog", "perms", "scripts-plugin", "login", "monitor", "discordlink", "worldmap", "claims", "cleaner", "motd", "placeholders", "skins", "resourcepack", "imagemap", "customitems", "models", "mobs", "cosmetics", "crops", "npcs", "furniture", "crates", "pets", "jobs", "quests", "market", "graves", "rewards", "skills", "clans", "veinminer", "regions", "chatguard", "voice", "webserver", "packfile", "tools/mcbot"]
 
 [workspace.package]
-version = "0.10.2"
+version = "0.11.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -27,6 +27,7 @@ mcsv-pack = { path = "packfile" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
+toml_edit = { version = "0.22.27", default-features = false, features = ["parse", "display"] }
 tracing = "0.1"
 # Pregen sets up its own console log lines (server-local timestamps); same crates as Pumpkin
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi", "time", "std"] }

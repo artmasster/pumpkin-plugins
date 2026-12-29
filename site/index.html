@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pumpkin Plugins: 37 plugins for the PumpkinMC Minecraft server, written in Rust | MCSV</title>
-<meta name="description" content="37 open-source plugins for the PumpkinMC Minecraft server, written in Rust: they stand in for LuckPerms, EssentialsX, WorldEdit, CoreProtect, GriefPrevention, AuthMe and more, with the same commands. Free download.">
+<title>Pumpkin Plugins | 37 free Rust plugins for PumpkinMC</title>
+<meta name="description" content="Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="MCSV">
-<meta name="theme-color" content="#0a0b1e">
+<meta name="theme-color" content="#0a101e">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://pk-plugin.mcsv.me/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -19,249 +19,371 @@
 <meta property="og:site_name" content="Pumpkin Plugins by MCSV">
 <meta property="og:url" content="https://pk-plugin.mcsv.me/">
 <meta property="og:title" content="Pumpkin Plugins: 37 plugins for PumpkinMC, written in Rust">
-<meta property="og:description" content="Stand-ins for LuckPerms, EssentialsX, WorldEdit, CoreProtect and more, with the same commands. Open source, free download.">
+<meta property="og:description" content="Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="th_TH">
 <meta property="og:image" content="https://pk-plugin.mcsv.me/og.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="We have 37 plugins for PumpkinMC, written in Rust, with the icon of each plugin">
+<meta property="og:image:alt" content="We have 37 plugins for PumpkinMC, written in Rust, with a selection of plugin icons">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Pumpkin Plugins: 37 plugins for PumpkinMC, written in Rust">
-<meta name="twitter:description" content="Stand-ins for LuckPerms, EssentialsX, WorldEdit, CoreProtect and more, with the same commands. Open source, free download.">
+<meta name="twitter:description" content="Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.">
 <meta name="twitter:image" content="https://pk-plugin.mcsv.me/og.jpg">
-<meta name="twitter:image:alt" content="We have 37 plugins for PumpkinMC, written in Rust, with the icon of each plugin">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pk-plugin.mcsv.me/#site","url":"https://pk-plugin.mcsv.me/","name":"Pumpkin Plugins","inLanguage":["en","th"],"publisher":{"@id":"https://mcsv.me/#org"}},{"@type":"Organization","@id":"https://mcsv.me/#org","name":"MCSV","url":"https://mcsv.me/"},{"@type":"SoftwareApplication","@id":"https://pk-plugin.mcsv.me/#app","name":"Pumpkin Plugins","url":"https://pk-plugin.mcsv.me/","image":"https://pk-plugin.mcsv.me/og.jpg","description":"37 plugins for the PumpkinMC Minecraft server, written in Rust. They stand in for LuckPerms, EssentialsX, WorldEdit, CoreProtect and others, with the same commands.","applicationCategory":"GameApplication","applicationSubCategory":"Minecraft server plugins","operatingSystem":"Pumpkin 0.2.2 (Minecraft 26.3)","softwareVersion":"0.10.1","datePublished":"2026-11-20","downloadUrl":"https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://mcsv.me/#org"},"sameAs":["https://github.com/artmasster/pumpkin-plugins"]},{"@type":"ItemList","name":"All 37 plugins","numberOfItems":37,"itemListElement":[{"@type":"ListItem","position":1,"url":"https://pk-plugin.mcsv.me/#basics","name":"Basics (instead of CMI / EssentialsX)","description":"The everyday commands: homes, warps, tpa, random teleport, ranks, chat, kits, economy and moderation."},{"@type":"ListItem","position":2,"url":"https://pk-plugin.mcsv.me/#perms","name":"Perms (instead of LuckPerms)","description":"Full permissions with the /lp syntax: groups, inheritance, tracks, prefixes and temporary nodes."},{"@type":"ListItem","position":3,"url":"https://pk-plugin.mcsv.me/#login","name":"Login (instead of AuthMe)","description":"Register and log in with a password on offline-mode servers, so nobody can take your name."},{"@type":"ListItem","position":4,"url":"https://pk-plugin.mcsv.me/#placeholders","name":"Placeholders (instead of PlaceholderAPI)","description":"%player_name% style placeholders the other plugins can use, such as balances and prefixes."},{"@type":"ListItem","position":5,"url":"https://pk-plugin.mcsv.me/#claims","name":"Claims (instead of GriefPrevention)","description":"Claim land with a golden shovel; nobody else can break, build or open chests there."},{"@type":"ListItem","position":6,"url":"https://pk-plugin.mcsv.me/#blocklog","name":"BlockLog (instead of CoreProtect)","description":"Records who did what, where and when. Inspect by clicking, then roll it back."},{"@type":"ListItem","position":7,"url":"https://pk-plugin.mcsv.me/#regions","name":"Regions (instead of WorldGuard)","description":"Admin regions with flags such as build, pvp, mob spawning, explosions, fire spread and greeting messages."},{"@type":"ListItem","position":8,"url":"https://pk-plugin.mcsv.me/#chatguard","name":"ChatGuard (instead of ChatControl)","description":"Filters Thai and English swearing even when disguised, and stops IP and domain ads, spam, repeats and shouting."},{"@type":"ListItem","position":9,"url":"https://pk-plugin.mcsv.me/#worldtools","name":"WorldTools (instead of WorldEdit)","description":"Edit the world in bulk: select, set, replace, copy, paste and undo."},{"@type":"ListItem","position":10,"url":"https://pk-plugin.mcsv.me/#worldmap","name":"WorldMap (instead of BlueMap / squaremap)","description":"A top-down map drawn as players explore, with a live web view."},{"@type":"ListItem","position":11,"url":"https://pk-plugin.mcsv.me/#pregen","name":"Pregen (instead of Chunky)","description":"Pre-generates the world so new areas do not lag. Pause and resume, even across restarts."},{"@type":"ListItem","position":12,"url":"https://pk-plugin.mcsv.me/#imagemap","name":"ImageMap (instead of ImageOnMap)","description":"Turns an image link into wall maps and posters made of several maps."},{"@type":"ListItem","position":13,"url":"https://pk-plugin.mcsv.me/#tablist","name":"TabList (instead of TAB)","description":"The player list: animated header and footer, group prefixes and a sidebar."},{"@type":"ListItem","position":14,"url":"https://pk-plugin.mcsv.me/#motd","name":"Motd (instead of MiniMOTD / Maintenance)","description":"Rotating server list messages and a maintenance mode."},{"@type":"ListItem","position":15,"url":"https://pk-plugin.mcsv.me/#skins","name":"Skins (instead of SkinsRestorer)","description":"Skins on offline-mode servers, from an account name or an image link."},{"@type":"ListItem","position":16,"url":"https://pk-plugin.mcsv.me/#resourcepack","name":"ResourcePack (instead of Resource Pack Downloader / ForcePack)","description":"Sends resource packs on join: several packs, per world, with optional enforcement."},{"@type":"ListItem","position":17,"url":"https://pk-plugin.mcsv.me/#customitems","name":"CustomItems (instead of Oraxen / ItemsAdder / Nexo)","description":"Items with their own look from a few lines and a picture: builds and sends the resource pack itself, with a crafting window."},{"@type":"ListItem","position":18,"url":"https://pk-plugin.mcsv.me/#models","name":"Models (instead of ModelEngine)","description":"Animated models from Blockbench files: standing in the world, on a creature or worn, with the resource pack built and sent by the plugin."},{"@type":"ListItem","position":19,"url":"https://pk-plugin.mcsv.me/#cosmetics","name":"Cosmetics (instead of HMCCosmetics)","description":"A wardrobe of hats, back items and floating things, made from Models models or CustomItems items. Needs Models."},{"@type":"ListItem","position":20,"url":"https://pk-plugin.mcsv.me/#furniture","name":"Furniture (instead of ItemsAdder / Nexo furniture)","description":"Furniture placed from an item: faces the player, can be sat on or solid, comes back when hit, and respects Claims."},{"@type":"ListItem","position":21,"url":"https://pk-plugin.mcsv.me/#npcs","name":"Npcs (instead of Citizens)","description":"NPCs that talk, run commands, teleport or offer quests when clicked. They face players, walk paths and can wear a Models model."},{"@type":"ListItem","position":22,"url":"https://pk-plugin.mcsv.me/#mobs","name":"Mobs (instead of MythicMobs)","description":"Custom mobs from config: stats, behaviour, skills, drops, boss bars and spawners. They wear a model when Models is installed."},{"@type":"ListItem","position":23,"url":"https://pk-plugin.mcsv.me/#jobs","name":"Jobs (instead of Jobs Reborn)","description":"Jobs that pay money and xp for breaking, placing, killing, fishing, crafting, smelting, eating and taming, with more pay per level."},{"@type":"ListItem","position":24,"url":"https://pk-plugin.mcsv.me/#quests","name":"Quests (instead of Quests / BetonQuest)","description":"Quests built from actions, talking to an NPC or bringing items, with item, money or command rewards. Taken from a window or an NPC."},{"@type":"ListItem","position":25,"url":"https://pk-plugin.mcsv.me/#skills","name":"Skills (instead of mcMMO / AuraSkills)","description":"Skills that level up from what you do, with double drops, extra damage per level and a leaderboard."},{"@type":"ListItem","position":26,"url":"https://pk-plugin.mcsv.me/#clans","name":"Clans (instead of SimpleClans)","description":"Clans with tags and ranks, invites by a chat button, clan chat, a clan home and no friendly fire."},{"@type":"ListItem","position":27,"url":"https://pk-plugin.mcsv.me/#market","name":"Market (instead of AuctionHouse)","description":"A player market: sell what you hold, buy through a confirm window, sellers are paid minus tax and expired items come back."},{"@type":"ListItem","position":28,"url":"https://pk-plugin.mcsv.me/#crates","name":"Crates (instead of CrazyCrates)","description":"Crates opened with keys: a window that spins and stops on a weighted prize, and a preview with the odds."},{"@type":"ListItem","position":29,"url":"https://pk-plugin.mcsv.me/#rewards","name":"Rewards (instead of DailyRewards / PlaytimeRewards)","description":"Daily rewards with a streak (miss a day and it starts over) and playtime rewards, with a reminder and a claim button on join."},{"@type":"ListItem","position":30,"url":"https://pk-plugin.mcsv.me/#pets","name":"Pets (instead of MyPet)","description":"Pets that follow you, cannot be hurt, take a name, can be ridden and can wear a Models model."},{"@type":"ListItem","position":31,"url":"https://pk-plugin.mcsv.me/#graves","name":"Graves (instead of GravesX)","description":"Your items go into a grave where you die. Open it to get them back in the same slots; others can open it after a set time."},{"@type":"ListItem","position":32,"url":"https://pk-plugin.mcsv.me/#veinminer","name":"VeinMiner (instead of VeinMiner / TreeCapitator)","description":"Crouch to mine a whole vein or fell a whole tree at once. Drops go into your inventory and the tool wears as usual."},{"@type":"ListItem","position":33,"url":"https://pk-plugin.mcsv.me/#crops","name":"Crops (instead of CustomCrops)","description":"Custom crops: plant a seed, it grows over time, harvest and replant. Works with CustomItems items and Models models."},{"@type":"ListItem","position":34,"url":"https://pk-plugin.mcsv.me/#monitor","name":"Monitor (instead of spark)","description":"Server health: TPS, time per tick, ping and entity counts."},{"@type":"ListItem","position":35,"url":"https://pk-plugin.mcsv.me/#cleaner","name":"Cleaner (instead of ClearLag)","description":"Clears dropped items on a schedule with a warning, and limits mobs per chunk."},{"@type":"ListItem","position":36,"url":"https://pk-plugin.mcsv.me/#discordlink","name":"DiscordLink (instead of DiscordSRV)","description":"Game chat to a Discord channel and back, through a webhook or a bot."},{"@type":"ListItem","position":37,"url":"https://pk-plugin.mcsv.me/#scripts","name":"Scripts (instead of Skript)","description":"Write .sk scripts in Skript style: custom commands, events, variables and chest menus."}]}]}</script>
+<meta name="twitter:image:alt" content="We have 37 plugins for PumpkinMC, written in Rust, with a selection of plugin icons">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pk-plugin.mcsv.me/#site","url":"https://pk-plugin.mcsv.me/","name":"Pumpkin Plugins","inLanguage":["en","th"],"publisher":{"@id":"https://mcsv.me/#org"}},{"@type":"Organization","@id":"https://mcsv.me/#org","name":"MCSV","url":"https://mcsv.me/"},{"@type":"SoftwareApplication","@id":"https://pk-plugin.mcsv.me/#app","name":"Pumpkin Plugins","url":"https://pk-plugin.mcsv.me/","image":"https://pk-plugin.mcsv.me/og.jpg","description":"Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.","applicationCategory":"GameApplication","applicationSubCategory":"Minecraft server plugins","operatingSystem":"Pumpkin 0.2.2 (Minecraft 26.3)","softwareVersion":"0.10.1","datePublished":"2026-11-20","downloadUrl":"https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://mcsv.me/#org"},"sameAs":["https://github.com/artmasster/pumpkin-plugins"]},{"@type":"ItemList","name":"All 37 plugins","numberOfItems":37,"itemListElement":[{"@type":"ListItem","position":1,"url":"https://pk-plugin.mcsv.me/#basics","name":"Basics (CMI / EssentialsX)","description":"Set homes and warps, teleport, manage ranks and chat, give kits and run the economy."},
+{"@type":"ListItem","position":2,"url":"https://pk-plugin.mcsv.me/#perms","name":"Perms (LuckPerms)","description":"Manage groups, inheritance, prefixes and temporary permissions with familiar /lp commands."},
+{"@type":"ListItem","position":3,"url":"https://pk-plugin.mcsv.me/#login","name":"Login (AuthMe)","description":"Protect names on offline-mode servers with registration and password login."},
+{"@type":"ListItem","position":4,"url":"https://pk-plugin.mcsv.me/#placeholders","name":"Placeholders (PlaceholderAPI)","description":"Use variables like %player_name%, balances and group prefixes in other plugins."},
+{"@type":"ListItem","position":5,"url":"https://pk-plugin.mcsv.me/#claims","name":"Claims (GriefPrevention)","description":"Use a golden shovel to claim land and choose who can build or open chests there."},
+{"@type":"ListItem","position":6,"url":"https://pk-plugin.mcsv.me/#blocklog","name":"BlockLog (CoreProtect)","description":"Inspect block changes, containers, messages and commands. Roll changes back or restore them."},
+{"@type":"ListItem","position":7,"url":"https://pk-plugin.mcsv.me/#regions","name":"Regions (WorldGuard)","description":"Define protected regions and set rules for building, PvP, mob spawns, explosions and fire."},
+{"@type":"ListItem","position":8,"url":"https://pk-plugin.mcsv.me/#chatguard","name":"ChatGuard (ChatControl)","description":"Filter disguised Thai and English profanity, IP and domain ads, repeated messages and spam."},
+{"@type":"ListItem","position":9,"url":"https://pk-plugin.mcsv.me/#worldtools","name":"WorldTools (WorldEdit)","description":"Select areas, fill or replace blocks, copy builds, paste them and undo edits."},
+{"@type":"ListItem","position":10,"url":"https://pk-plugin.mcsv.me/#worldmap","name":"WorldMap (BlueMap / Dynmap / squaremap)","description":"A top-down map drawn as players explore, with a live web view."},
+{"@type":"ListItem","position":11,"url":"https://pk-plugin.mcsv.me/#pregen","name":"Pregen (Chunky)","description":"Generate chunks ahead of exploration. Pause and resume even after a server restart."},
+{"@type":"ListItem","position":12,"url":"https://pk-plugin.mcsv.me/#imagemap","name":"ImageMap (ImageOnMap)","description":"Turns an image link into wall maps and posters made of several maps."},
+{"@type":"ListItem","position":13,"url":"https://pk-plugin.mcsv.me/#tablist","name":"TabList (TAB)","description":"Style the player list with animated headers and footers, group prefixes and a sidebar."},
+{"@type":"ListItem","position":14,"url":"https://pk-plugin.mcsv.me/#motd","name":"Motd (MiniMOTD / Maintenance)","description":"Rotating server list messages and a maintenance mode."},
+{"@type":"ListItem","position":15,"url":"https://pk-plugin.mcsv.me/#skins","name":"Skins (SkinsRestorer)","description":"Give players skins on offline-mode servers using an account name or an image URL."},
+{"@type":"ListItem","position":16,"url":"https://pk-plugin.mcsv.me/#resourcepack","name":"ResourcePack (Resource Pack Downloader / ForcePack)","description":"Send one or more resource packs on join. Choose different packs per world and require acceptance."},
+{"@type":"ListItem","position":17,"url":"https://pk-plugin.mcsv.me/#customitems","name":"CustomItems (Oraxen / ItemsAdder / Nexo)","description":"Create items from images and config files, build a resource pack and add custom recipes."},
+{"@type":"ListItem","position":18,"url":"https://pk-plugin.mcsv.me/#models","name":"Models (ModelEngine)","description":"Turn Blockbench files into animated models for scenery, creatures and wearable items."},
+{"@type":"ListItem","position":19,"url":"https://pk-plugin.mcsv.me/#cosmetics","name":"Cosmetics (HMCCosmetics)","description":"Let players pick hats, back accessories and floating companions from a wardrobe. Requires Models."},
+{"@type":"ListItem","position":20,"url":"https://pk-plugin.mcsv.me/#furniture","name":"Furniture (ItemsAdder / Nexo furniture)","description":"Place chairs and other furniture, set collision and let players sit down. Works with Claims."},
+{"@type":"ListItem","position":21,"url":"https://pk-plugin.mcsv.me/#npcs","name":"Npcs (Citizens)","description":"Create NPCs that walk routes, talk, teleport players or offer quests when clicked."},
+{"@type":"ListItem","position":22,"url":"https://pk-plugin.mcsv.me/#mobs","name":"Mobs (MythicMobs)","description":"Design creatures with custom stats, skills, drops, boss bars and spawn points."},
+{"@type":"ListItem","position":23,"url":"https://pk-plugin.mcsv.me/#jobs","name":"Jobs (Jobs Reborn)","description":"Reward mining, fishing, crafting and other jobs with money and XP as players level up."},
+{"@type":"ListItem","position":24,"url":"https://pk-plugin.mcsv.me/#quests","name":"Quests (Quests / BetonQuest)","description":"Build quests around tasks, NPC conversations or deliveries. Reward players with items, money or commands."},
+{"@type":"ListItem","position":25,"url":"https://pk-plugin.mcsv.me/#skills","name":"Skills (mcMMO / AuraSkills)","description":"Level up skills to earn double drops and extra damage. Compare progress on a leaderboard."},
+{"@type":"ListItem","position":26,"url":"https://pk-plugin.mcsv.me/#clans","name":"Clans (SimpleClans)","description":"Create clans with tags, ranks, invitations, clan chat, a home and friendly-fire protection."},
+{"@type":"ListItem","position":27,"url":"https://pk-plugin.mcsv.me/#market","name":"Market (AuctionHouse)","description":"List items for other players to buy. Collect sales after tax and reclaim expired listings."},
+{"@type":"ListItem","position":28,"url":"https://pk-plugin.mcsv.me/#crates","name":"Crates (CrazyCrates)","description":"Open loot crates with keys, spin for a prize and preview the odds before opening."},
+{"@type":"ListItem","position":29,"url":"https://pk-plugin.mcsv.me/#rewards","name":"Rewards (DailyRewards / PlaytimeRewards)","description":"Give daily streak and playtime rewards, with a reminder and a claim button on join."},
+{"@type":"ListItem","position":30,"url":"https://pk-plugin.mcsv.me/#pets","name":"Pets (MyPet)","description":"Adopt a pet that follows you, give it a name and ride it. Add a custom look with Models."},
+{"@type":"ListItem","position":31,"url":"https://pk-plugin.mcsv.me/#graves","name":"Graves (GravesX)","description":"Keep items in a grave where a player dies. Recover them in their original slots."},
+{"@type":"ListItem","position":32,"url":"https://pk-plugin.mcsv.me/#veinminer","name":"VeinMiner (VeinMiner / TreeCapitator)","description":"Crouch with the right tool to mine a whole vein or cut down a tree in one go."},
+{"@type":"ListItem","position":33,"url":"https://pk-plugin.mcsv.me/#crops","name":"Crops (CustomCrops)","description":"Grow custom crops from seeds, harvest them and replant. Supports CustomItems and Models."},
+{"@type":"ListItem","position":34,"url":"https://pk-plugin.mcsv.me/#monitor","name":"Monitor (spark)","description":"Check TPS, tick time, player ping and entity counts to spot performance issues."},
+{"@type":"ListItem","position":35,"url":"https://pk-plugin.mcsv.me/#cleaner","name":"Cleaner (ClearLag)","description":"Clears dropped items on a schedule with a warning, and limits mobs per chunk."},
+{"@type":"ListItem","position":36,"url":"https://pk-plugin.mcsv.me/#discordlink","name":"DiscordLink (DiscordSRV)","description":"Bridge game chat and a Discord channel using a bot, or post to Discord with a webhook."},
+{"@type":"ListItem","position":37,"url":"https://pk-plugin.mcsv.me/#scripts","name":"Scripts (Skript)","description":"Write .sk scripts for custom commands, events, variables and chest menus."}]}]}</script>
+<link rel="preload" href="fonts/playpen-sans-thai-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/playpen-sans-thai-700-thai.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="preload" href="fonts/sarabun-400-latin.v1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/sarabun-700-latin.v1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=20261230">
+<script src="app.js?v=20261230.1" defer></script>
 </head>
-<body>
-<canvas id="sky" aria-hidden="true"></canvas>
-
+<body id="top">
+<svg class="symbols" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10v10m0-10L3 7m9 5 9-5M7.5 4.5l9 5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M6.5 3h11A1.5 1.5 0 0 1 19 4.5V21l-7-4.75L5 21V4.5A1.5 1.5 0 0 1 6.5 3Z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5.5 5.5L20 6.5"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-2 10-1 1a5.66 5.66 0 0 1-8-8l3-3a5.7 5.7 0 0 1 5-1.6M11 5l1-1a5.66 5.66 0 0 1 8 8l-3 3a5.7 5.7 0 0 1-5 1.6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5.5V12c0 5 4 8 8 10 4-2 8-5 8-10V5.5L12 2Z"/><path d="m8.5 12 2.5 2.5 5-5"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.386-1.333-1.756-1.333-1.756-1.09-.745.084-.729.084-.729 1.205.084 1.838 1.235 1.838 1.235 1.07 1.835 2.809 1.305 3.495.998.108-.776.42-1.305.763-1.605-2.665-.305-5.466-1.332-5.466-5.93 0-1.31.467-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23A11.5 11.5 0 0 1 12 6.1c1.02.005 2.04.138 3 .404 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.43.37.81 1.096.81 2.22 0 1.605-.015 2.895-.015 3.285 0 .32.21.696.825.577C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12Z"/></symbol>
+</svg>
+<a class="skip" href="#plugins" data-i18n="skip">Skip to plugin catalog</a>
 <header class="top" id="topbar">
-  <div class="top-in">
+  <div class="wrap top-in">
     <a class="brand" href="#top" aria-label="Pumpkin Plugins">
-      <img class="brand-mark" src="favicon.svg" alt="" width="28" height="28">
+      <img src="favicon.svg" alt="" width="36" height="36">
       <span>pk<b>-plugin</b></span>
     </a>
-    <nav class="top-links" aria-label="Primary">
+    <nav id="navigation" aria-label="Main navigation" data-label="nav_label">
       <a href="#plugins" data-i18n="nav_plugins">Plugins</a>
-      <a href="#releases" id="nav-dl"><span data-i18n="nav_dl">Download</span><i class="new-dot" aria-hidden="true"></i></a>
-      <a href="#install" data-i18n="nav_install">Install</a>
-      <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank">GitHub</a>
-      <div class="lang" id="lang" role="group" aria-label="Language"><button type="button" data-lang="en" lang="en" aria-pressed="true">EN</button><button type="button" data-lang="th" lang="th" aria-pressed="false">TH</button></div>
+      <a href="#releases" id="nav-dl" data-i18n="nav_dl">Downloads</a>
+      <a href="#install" data-i18n="nav_install">Installation</a>
+      <a href="#faq" data-i18n="nav_faq">FAQ</a>
     </nav>
+    <div class="top-actions">
+      <a class="github" href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank" aria-label="GitHub"><svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg><span>GitHub</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+      <div class="switch reserve" id="lang" role="group" aria-label="Language" data-label="language">
+        <button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-lang="th" lang="th" aria-label="ภาษาไทย" aria-pressed="false">TH</button>
+      </div>
+      <button type="button" class="icon-btn reserve" id="menu" aria-label="Menu" data-label="menu" aria-controls="navigation" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+    </div>
   </div>
 </header>
 
-<aside class="news" id="news" hidden aria-label="Release">
-  <div class="news-in">
-    <span class="news-badge" data-i18n="news_new">New</span>
-    <span class="news-text"><b id="news-ver"></b> <span id="news-what"></span></span>
-    <a class="news-link" id="news-link" href="#releases" data-i18n="news_link">What's new</a>
-    <button class="news-close" id="news-close" type="button" aria-label="Close"></button>
+<aside class="news" id="news" hidden data-label="notice" aria-label="New release">
+  <div class="wrap news-in">
+    <b class="accent"><span data-i18n="news_new">New</span> <span id="news-ver"></span></b>
+    <span id="news-what"></span>
+    <a href="#releases" data-i18n="news_link">What's new</a>
+    <button id="news-close" class="icon-btn" type="button" data-label="dismiss" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
   </div>
 </aside>
 
-<main id="top">
-  <section class="hero">
-    <div class="hero-copy">
-      <p class="eyebrow reveal"><span class="dot" aria-hidden="true"></span><span data-i18n="eyebrow">For Pumpkin 0.2.2 · Minecraft 26.3 · release 0.10.1</span></p>
-      <h1 class="reveal">
-        <span class="h1-top"><span data-i18n="h1a">We have</span><span class="count" id="count">37</span><span data-i18n="h1b">plugins</span></span>
-        <span class="h1-line" data-i18n="h1c">for <em>PumpkinMC</em></span>
-        <span class="h1-line" data-i18n="h1d">written in <em class="rust">Rust</em></span>
-      </h1>
-      <p class="lede reveal" data-i18n="lede">Paper .jar plugins do not run on Pumpkin. These are written from scratch in Rust to do the job of the ones you know, with the same commands.</p>
-
-      <div class="cta reveal">
-        <a class="btn btn-dl" id="hero-zip" href="#releases"><span class="dl-icon" aria-hidden="true"></span><span data-i18n="cta_zip">Download all</span> <b class="ver" id="hero-ver"></b></a>
-        <a class="btn btn-ghost" href="#plugins" data-i18n="cta_browse">Browse plugins</a>
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-in">
+      <div class="hero-art" aria-hidden="true">
+        <img src="img/island.webp" srcset="img/island-small.webp 768w, img/island.webp 1536w" sizes="(max-width: 740px) 105vw, (max-width: 1220px) 60vw, 768px" alt="" width="1536" height="1024" fetchpriority="high">
+        <i></i><i></i><i></i><i></i><i></i>
       </div>
+      <div class="hero-copy">
+        <div class="compat rise"><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg>Pumpkin 0.2.2 <span aria-hidden="true"></span> Minecraft 26.3</div>
+        <h1 class="rise" id="hero-title">
+          <span class="headline"><span data-i18n="h1a">We have</span> <strong id="count">37</strong> <span data-i18n="h1b">plugins</span></span>
+          <span class="headline" data-i18n="h1c">for <em>PumpkinMC</em></span>
+          <span class="headline" data-i18n="h1d">written in Rust</span>
+        </h1>
+        <p class="lede rise" data-i18n="lede">Find a Pumpkin plugin by its Paper name or in-game command. Download one or get the full set for free.</p>
+        <div class="cta rise">
+          <a class="btn primary" id="hero-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="cta_zip">Download all</span><span class="btn-meta" id="hero-ver">v0.10.1</span></a>
+          <a class="btn ghost" href="#plugins"><span data-i18n="cta_browse">Browse plugins</span><svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg></a>
+        </div>
+      </div>
+    </div>
+  </section>
 
-      <form class="finder reveal" id="finder" autocomplete="off">
-        <div class="finder-head">
-          <label for="q" data-i18n="finder_label">What did you use on Paper?</label>
-          <div class="finder-samples" id="finder-samples" aria-label="Examples">
-            <button type="button" data-sample="LuckPerms">LuckPerms</button>
-            <button type="button" data-sample="WorldEdit">WorldEdit</button>
-            <button type="button" data-sample="CoreProtect">CoreProtect</button>
-            <button type="button" data-sample="MythicMobs">MythicMobs</button>
-            <button type="button" data-sample="ItemsAdder">ItemsAdder</button>
+  <div class="showcase reserve" data-label="showcase" role="group" aria-label="Plugin shortcuts">
+    <div class="wrap rail">
+      <button id="ticker-prev" class="icon-btn" type="button" aria-controls="ticker" aria-label="Scroll left" data-label="ticker_left"><svg class="icon flip" aria-hidden="true"><use href="#i-right"></use></svg></button>
+      <div id="ticker"></div>
+      <button id="ticker-next" class="icon-btn" type="button" aria-controls="ticker" aria-label="Scroll right" data-label="ticker_right"><svg class="icon" aria-hidden="true"><use href="#i-right"></use></svg></button>
+      <button id="ticker-toggle" class="icon-btn" type="button" aria-controls="ticker" aria-label="Pause scrolling" data-label="ticker_pause"><svg class="icon" aria-hidden="true"><use href="#i-pause"></use></svg></button>
+    </div>
+  </div>
+
+  <section class="wrap section shelf" id="plugins" aria-labelledby="plugins-heading" tabindex="-1">
+    <div class="catalog-head reveal">
+      <h2 id="plugins-heading" data-i18n="shelf_title">Plugin catalog</h2>
+      <div class="finder reserve" role="search">
+        <label class="sr" for="q" data-i18n="q_label">Search by plugin, command or Paper name</label>
+        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search plugins or commands" aria-controls="grid" aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+        <button type="button" id="clear-q" class="icon-btn" hidden aria-label="Clear search" data-label="clear"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+      <div class="chips js" id="chips" role="group" aria-label="Filter by category" data-label="categories"></div>
+      <button class="chip saved-filter reserve" id="saved-filter" type="button" aria-pressed="false" aria-controls="grid"><svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg><span data-i18n="saved">Saved</span><span class="tally" id="saved-count">0</span></button>
+    </div>
+    <div class="hints js reveal" id="samples">
+      <span data-i18n="samples">Coming from Paper? Try</span>
+      <button type="button" data-sample="LuckPerms">LuckPerms</button>
+      <button type="button" data-sample="WorldEdit">WorldEdit</button>
+      <button type="button" data-sample="CoreProtect">CoreProtect</button>
+      <button type="button" data-sample="MythicMobs">MythicMobs</button>
+      <button type="button" data-sample="ItemsAdder">ItemsAdder</button>
+    </div>
+    <div class="result-bar" hidden id="result-bar">
+      <p id="result-label"></p>
+      <button id="reset" class="text-btn" type="button" data-i18n="reset">Clear filters</button>
+    </div>
+    <div class="saved-info" id="saved-info" hidden>
+      <p id="saved-hint"></p>
+      <button type="button" class="btn small ghost" id="saved-config"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span data-i18n="saved_config">Copy WASM permissions</span></button>
+    </div>
+    <p class="sr" id="shelf-count" role="status"></p>
+    <div class="grid js" id="grid"></div>
+    <div class="empty" id="none" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><h3 id="empty-title"></h3>
+      <p id="empty-help"></p>
+      <button type="button" class="btn ghost small" id="none-reset" data-i18n="none_reset">Browse all plugins</button>
+    </div>
+    <div class="show-more js">
+      <button type="button" class="btn ghost" id="more" aria-expanded="false" aria-controls="grid"><span></span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+    </div>
+    <p class="section-sub fallback">For individual downloads and instructions, <a href="https://github.com/artmasster/pumpkin-plugins#plugins">browse the plugin list on GitHub</a>. You can also <a href="#releases">download all 37 plugins</a> here.</p>
+  </section>
+
+  <section class="section downloads" id="releases" aria-labelledby="release-title">
+    <div class="wrap">
+      <h2 class="reveal" id="release-title" data-i18n="rel_title">Downloads &amp; releases</h2>
+      <div class="columns">
+        <article class="latest panel reveal">
+          <div class="latest-head">
+            <span class="badge current" data-i18n="rel_latest">Latest release</span>
+            <time id="latest-date" datetime="2026-11-20">Nov 20, 2026</time>
           </div>
-        </div>
-        <div class="finder-box">
-          <svg class="finder-ic" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="M13.6 13.6 17.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <input id="q" type="search" spellcheck="false" placeholder="LuckPerms, WorldEdit, EssentialsX…">
-        </div>
-        <div class="finder-row">
-          <span class="finder-arrow" aria-hidden="true">→</span>
-          <output id="answer" for="q" data-i18n="finder_idle">Type a name to see what stands in for it</output>
-        </div>
-      </form>
-    </div>
-
-    <div class="console-wrap reveal">
-      <div class="console" aria-label="Pumpkin server startup log">
-        <div class="console-bar">
-          <span class="console-title"><span class="console-led" id="console-led" aria-hidden="true"></span><span>pumpkin · 0.2.2</span></span>
-          <span class="console-stat" id="console-stat">0/37</span>
-          <div class="console-acts">
-            <button type="button" class="console-btn" id="console-toggle" aria-pressed="false" data-i18n="console_pause">Pause</button>
-            <button type="button" class="console-btn" id="console-replay" data-i18n="console_replay">Replay</button>
+          <h3 id="latest-ver">v0.10.1</h3>
+          <p id="latest-text">The collection grows to 37 plugins. The 16 new downloads include NPCs, jobs, quests, clans, a marketplace, crates, pets and crops.</p>
+          <p class="package" data-i18n="rel_package">Includes 36 WASM plugins, Pregen for Linux x86-64, a <code>pumpkin.toml.example</code> file and checksums.</p>
+          <div class="cta">
+            <a class="btn primary" id="latest-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="rel_zip">Download ZIP</span><span class="btn-meta" id="latest-zip-size">21.8 MB</span></a>
+            <a class="sub-link" id="checksums" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/SHA256SUMS"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>SHA256SUMS</a>
           </div>
-        </div>
-        <div class="console-body" id="log"></div>
-        <div class="console-foot">
-          <span class="console-hint" data-i18n="console_hint">Click any plugin name in the log to inspect it</span>
-          <span class="console-cursor" aria-hidden="true"></span>
+          <div class="release-links">
+            <a class="sub-link" id="latest-gh" href="https://github.com/artmasster/pumpkin-plugins/releases/tag/v0.10.1" rel="noopener" target="_blank"><span data-i18n="rel_github">Release on GitHub</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+            <a class="sub-link" href="https://github.com/artmasster/pumpkin-plugins/releases.atom" rel="noopener" target="_blank"><span data-i18n="feed">Release feed (Atom)</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+          </div>
+        </article>
+        <div class="history reveal js">
+          <h3 data-i18n="older">Previous versions</h3>
+          <ol class="timeline js" id="timeline"></ol>
+          <button class="text-btn js" id="more-rel" type="button" aria-controls="timeline" aria-expanded="false"><span data-i18n="rel_more">Show all versions</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          <p class="follow"><a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank" data-i18n="follow_gh">Watch releases on GitHub</a></p>
         </div>
       </div>
     </div>
   </section>
 
-  <div class="ticker" id="ticker-wrap" aria-label="Plugin showcase"><div class="ticker-run" id="ticker"></div></div>
-
-  <section class="shelf" id="plugins">
-    <div class="shelf-head">
-      <div class="shelf-titles">
-        <h2 data-i18n="shelf_title">One at a time</h2>
-        <p class="shelf-sub" id="shelf-count"></p>
+  <section class="wrap section install" id="install" aria-labelledby="install-title">
+    <h2 class="reveal" id="install-title" data-i18n="install_title">Installation</h2>
+    <div class="columns">
+      <div class="guide reveal">
+        <div id="methods" class="switch js" role="group" aria-label="Installation method" data-label="methods">
+          <button type="button" data-method="self" aria-controls="self" aria-pressed="true" data-i18n="way_self">Your server</button>
+          <button type="button" data-method="mcsv" aria-controls="mcsv" aria-pressed="false" data-i18n="way_mcsv">MCSV panel</button>
+        </div>
+        <article id="self">
+          <h3 class="method-title" data-i18n="way_self">Your server</h3>
+          <ol class="steps">
+            <li data-i18n="self_a">Download a single file from the catalog or extract the ZIP. Put only the plugins you want in <code>plugins/</code>.</li>
+            <li data-i18n="self_b">Copy each WASM plugin’s permissions into <code>pumpkin.toml</code>. Update any existing entry instead of adding it twice.</li>
+            <li data-i18n="self_c">Restart Pumpkin and look for <code>Loaded &lt;id&gt;</code> in the console. Each plugin keeps its settings in <code>plugins/data/&lt;id&gt;/</code>.</li>
+          </ol>
+          <a class="sub-link" id="install-doc" href="https://github.com/artmasster/pumpkin-plugins#install" rel="noopener" target="_blank"><span data-i18n="install_doc">Full installation guide</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+        </article>
+        <article id="mcsv">
+          <h3 class="method-title" data-i18n="way_mcsv">MCSV panel</h3>
+          <ol class="steps">
+            <li data-i18n="mcsv_a">Open your Pumpkin server in MCSV and go to <b>Plugins</b>.</li>
+            <li data-i18n="mcsv_b">Select a plugin and press <b>Install</b>, or ask the AI on the server page to install it for you.</li>
+            <li data-i18n="mcsv_c">Restart the server once. MCSV handles permissions and checks for updates when your server starts.</li>
+          </ol>
+          <a class="sub-link" href="https://mcsv.me/" rel="noopener" target="_blank"><span data-i18n="mcsv_link">Open MCSV</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+        </article>
       </div>
-      <div class="shelf-search">
-        <svg class="finder-ic" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="M13.6 13.6 17.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <input id="shelf-q" type="search" spellcheck="false" autocomplete="off" placeholder="Filter by name, command or Paper plugin…">
-      </div>
-    </div>
-    <div class="chips" id="chips" role="tablist"></div>
-    <div class="grid" id="grid"></div>
-    <div class="none" id="none" hidden>
-      <p data-i18n="none">Nothing matches that</p>
-      <button type="button" class="btn btn-ghost btn-sm" id="none-reset" data-i18n="none_reset">Show all plugins</button>
-    </div>
-  </section>
-
-  <section class="releases" id="releases">
-    <div class="sec-head">
-      <h2 data-i18n="rel_title">Downloads and version history</h2>
-      <p class="sec-sub" data-i18n="rel_sub">Grab the whole pack in one zip or open any plugin card for a single file.</p>
-    </div>
-    <div class="rel-wrap">
-      <article class="latest">
-        <div class="latest-head">
-          <span class="latest-tag" data-i18n="rel_latest">Latest</span>
-          <span class="latest-date" id="latest-date"></span>
+      <div class="console panel js reveal">
+        <div class="console-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg><span data-i18n="console_title">Example startup log</span></h3>
+          <span id="console-stat"></span>
+          <button type="button" class="icon-btn" id="console-toggle" aria-label="Pause example" aria-controls="log"><svg class="icon" aria-hidden="true"><use href="#i-pause"></use></svg></button>
+          <button type="button" class="icon-btn" id="console-replay" aria-label="Replay example" data-label="replay" aria-controls="log"><svg class="icon" aria-hidden="true"><use href="#i-replay"></use></svg></button>
         </div>
-        <p class="latest-ver" id="latest-ver"></p>
-        <p class="latest-text" id="latest-text"></p>
-        <div class="latest-facts">
-          <span><b id="fact-count">37</b> <span data-i18n="fact_plugins">plugins</span></span>
-          <span><b id="fact-size"></b> <span data-i18n="fact_zip">full zip</span></span>
-          <span><b>MIT</b> <span data-i18n="fact_license">open source</span></span>
-        </div>
-        <div class="latest-btns">
-          <a class="btn btn-dl" id="latest-zip" href="#"><span class="dl-icon" aria-hidden="true"></span><span data-i18n="rel_zip">Download all (.zip)</span> <small class="size" id="latest-zip-size"></small></a>
-          <a class="btn btn-ghost" id="latest-gh" href="#" rel="noopener" target="_blank" data-i18n="rel_github">Release page on GitHub</a>
-        </div>
-        <p class="follow"><span class="follow-bell" aria-hidden="true"></span><span data-i18n="follow">Get told about new releases:</span> <a href="https://github.com/artmasster/pumpkin-plugins/releases.atom" rel="noopener" target="_blank">RSS</a> · <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank" data-i18n="follow_gh">Watch → Releases on GitHub</a></p>
-        <p class="latest-note" data-i18n="rel_note">The zip holds every plugin file, a pumpkin.toml example that grants every permission, and SHA256SUMS. Needs Pumpkin 0.2.2+26.3-26.60. Pregen is for Linux x86-64 only. Each plugin's card also has its own download.</p>
-      </article>
-      <div class="timeline-col">
-        <ol class="timeline" id="timeline"></ol>
-        <button class="more-rel" id="more-rel" type="button" data-i18n="rel_more">Show all older releases</button>
+        <div id="log" aria-live="off" role="group" aria-label="Example log" data-label="log_label"></div>
+        <p data-i18n="console_hint">Select a name to see that plugin’s details.</p>
       </div>
     </div>
   </section>
 
-  <section class="install" id="install">
-    <div class="sec-head">
-      <h2 data-i18n="install_title">Two ways to install</h2>
-      <p class="sec-sub" data-i18n="install_sub">Same Rust plugins either way: automatic in the MCSV panel, or drop into any Pumpkin server.</p>
-    </div>
-    <div class="ways">
-      <article class="way way-mcsv">
-        <span class="way-tag" data-i18n="way1_tag">Servers hosted at MCSV</span>
-        <h3 data-i18n="way1_title">One button</h3>
-        <ol>
-          <li data-i18n="way1_a">Open your Pumpkin server and go to Plugins</li>
-          <li data-i18n="way1_b">Press Install on the one you want, or ask the AI on the server page to do it</li>
-          <li data-i18n="way1_c">Restart once. New releases arrive by themselves whenever the server starts</li>
-        </ol>
-        <a class="btn" href="https://mcsv.me" rel="noopener" target="_blank" data-i18n="way1_btn">Rent a Pumpkin server at MCSV</a>
-      </article>
-      <article class="way way-self">
-        <span class="way-tag" data-i18n="way2_tag">Your own Pumpkin server</span>
-        <h3 data-i18n="way2_title">Download and drop in</h3>
-        <ol>
-          <li data-i18n="way2_a">Download the whole set or one plugin from this page (or build from the source on GitHub)</li>
-          <li data-i18n="way2_b">Put them in plugins/ and grant the permissions in pumpkin.toml</li>
-          <li data-i18n="way2_c">Restart; the console prints Loaded &lt;name&gt;</li>
-        </ol>
-        <a class="btn btn-ghost" href="https://github.com/artmasster/pumpkin-plugins#install" rel="noopener" target="_blank" data-i18n="way2_btn">Read how on GitHub</a>
-      </article>
+  <section class="wrap section faq" id="faq" aria-labelledby="faq-title">
+    <h2 class="reveal" id="faq-title" data-i18n="faq_title">Common questions</h2>
+    <div class="questions reveal">
+      <details>
+        <summary><span data-i18n="faq_build">Which server version do I need?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_build">This pre-1.0 release targets Pumpkin <code>0.2.2+26.3-26.60</code> for Minecraft 26.3. The 36 WASM plugins run in Pumpkin’s sandbox. Pregen is a native Linux x86-64 library and needs that exact Pumpkin build.</p>
+      </details>
+      <details>
+        <summary><span data-i18n="faq_paper">Can I use my Paper or Spigot plugins?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_paper">Pumpkin cannot load Paper or Spigot <code>.jar</code> files. Search the catalog for the plugin you use. The Rust alternatives cover similar tasks, but commands, features and configuration can differ.</p>
+      </details>
+      <details>
+        <summary><span data-i18n="faq_permissions">Why does Pumpkin ask for permissions at startup?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_permissions">Each WASM plugin needs its own entry in <code>pumpkin.toml</code>. Open a plugin and copy its permissions, or save several and copy the entries together from Saved. Review what each file needs before granting access.</p>
+      </details>
+      <details>
+        <summary><span data-i18n="faq_lang">How do I change the language in game?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_lang">Plugin messages default to Thai. For English, set <code>language = "en"</code> in the plugin’s <code>plugins/data/&lt;id&gt;/config.toml</code>. The website’s language switch only changes this page.</p>
+      </details>
+      <details>
+        <summary><span data-i18n="faq_editor">Why does /lp editor need a service?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_editor">MCSV hosts the web editor for its servers. The public Perms download needs your own editor service and an <code>editor-url</code> in its config. You can manage permissions with <code>/lp</code> without the editor.</p>
+      </details>
+      <details>
+        <summary><span data-i18n="faq_tab">Why are command suggestions missing?</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+        <p data-i18n="answer_tab">Argument suggestions are disabled for these WASM plugins on Pumpkin 0.2.2 because of a console crash. You can copy commands from each plugin’s details and replace placeholders such as <code>&lt;name&gt;</code>.</p>
+      </details>
     </div>
   </section>
 </main>
 
-<footer class="foot">
-  <div class="foot-in">
+<footer>
+  <div class="wrap">
     <div class="foot-row">
-      <a class="brand brand-sm" href="#top" aria-label="Pumpkin Plugins">
-        <img class="brand-mark" src="favicon.svg" alt="" width="24" height="24">
+      <a class="brand" href="#top" aria-label="Pumpkin Plugins">
+        <img src="favicon.svg" alt="" width="36" height="36">
         <span>pk<b>-plugin</b></span>
       </a>
-      <p class="foot-links"><span data-i18n="foot_a">Made by</span> <a href="https://mcsv.me" rel="noopener" target="_blank">MCSV</a> · <span data-i18n="foot_b">open source under MIT</span> · <a href="https://github.com/artmasster/pumpkin-plugins" rel="noopener" target="_blank">GitHub</a> · <a href="https://github.com/Pumpkin-MC/Pumpkin" rel="noopener" target="_blank">Pumpkin</a></p>
+      <p><span data-i18n="made">Made by</span> <a href="https://mcsv.me/" target="_blank" rel="noopener">MCSV</a></p>
+      <div class="foot-links">
+        <a href="https://github.com/artmasster/pumpkin-plugins" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Pumpkin-MC/Pumpkin" target="_blank" rel="noopener">PumpkinMC</a>
+        <a href="https://github.com/artmasster/pumpkin-plugins/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="license">MIT license</a>
+        <a href="#top" class="back-top" data-label="back" aria-label="Back to top"><svg class="icon flip" aria-hidden="true"><use href="#i-down"></use></svg></a>
+      </div>
     </div>
-    <p class="foot-small" data-i18n="foot_c">Names such as LuckPerms or WorldEdit belong to their own projects. They are named only to say which job each plugin does; there is no affiliation.</p>
+    <p class="fine">
+      <span data-i18n="disclaimer">Names like LuckPerms and WorldEdit belong to their respective projects. They describe similar features and do not imply affiliation.</span>
+      <a href="fonts/license.txt" target="_blank" rel="noopener" data-i18n="font_license">Font licenses</a>
+    </p>
   </div>
 </footer>
 
 <dialog id="sheet" aria-labelledby="sheet-name">
   <div class="sheet-shell">
     <div class="sheet-bar">
-      <div class="sheet-nav">
-        <button class="sheet-step" id="sheet-prev" type="button" aria-label="Previous plugin">←</button>
-        <span class="sheet-pos" id="sheet-pos">1 / 37</span>
-        <button class="sheet-step" id="sheet-next" type="button" aria-label="Next plugin">→</button>
-      </div>
-      <button class="sheet-close" id="sheet-close" type="button" aria-label="Close"></button>
+      <button class="icon-btn" id="sheet-prev" type="button" aria-label="Previous plugin" data-label="previous"><svg class="icon flip" aria-hidden="true"><use href="#i-right"></use></svg></button>
+      <span class="sheet-pos" id="sheet-pos"></span>
+      <button class="icon-btn" id="sheet-next" type="button" aria-label="Next plugin" data-label="next"><svg class="icon" aria-hidden="true"><use href="#i-right"></use></svg></button>
+      <button class="icon-btn" id="sheet-link" type="button" aria-label="Copy link" data-label="copy_link"><svg class="icon" aria-hidden="true"><use href="#i-link"></use></svg></button>
+      <button class="icon-btn" id="sheet-close" type="button" aria-label="Close" data-label="close" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
     </div>
     <div class="sheet-grid">
-      <div class="sheet-art">
-        <div class="sheet-pedestal">
-          <img id="sheet-img" alt="" width="176" height="176">
+      <div class="overview">
+        <div class="identity">
+          <img id="sheet-img" alt="" width="76" height="76">
+          <div>
+            <div class="pills"><span id="sheet-cat"></span><span class="badge" id="sheet-kind"></span></div>
+            <h2 id="sheet-name" aria-live="polite"></h2>
+          </div>
         </div>
-        <div class="sheet-pills">
-          <span class="badge" id="sheet-kind">WASM</span>
-          <span class="sheet-cat" id="sheet-cat"></span>
+        <p class="similar"><span data-i18n="rep">Similar to</span> <b id="sheet-rep"></b></p>
+        <p id="sheet-text"></p>
+        <p id="sheet-tip"></p>
+        <div class="sheet-actions">
+          <a class="btn primary" id="sheet-dl"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="dl_one">Download</span><span class="btn-meta" id="sheet-dl-size"></span></a>
+          <button id="sheet-save" class="icon-btn save" type="button" aria-pressed="false" aria-label="Save plugin"><svg class="icon" aria-hidden="true"><use href="#i-save"></use></svg></button>
+        </div>
+        <div id="sheet-file"></div>
+        <div id="sheet-rel" hidden>
+          <h3 data-i18n="works_with">Works with</h3>
+          <div id="sheet-rel-list"></div>
         </div>
       </div>
-      <div class="sheet-body">
-        <p class="sheet-rep"><span data-i18n="rep">Stands in for</span> <b id="sheet-rep"></b></p>
-        <h2 id="sheet-name"></h2>
-        <p class="sheet-text" id="sheet-text"></p>
-        <div class="sheet-rel" id="sheet-rel" hidden>
-          <span class="sheet-rel-label" data-i18n="works_with">Works with</span>
-          <div class="sheet-rel-list" id="sheet-rel-list"></div>
-        </div>
+      <div class="reference">
         <h3 data-i18n="cmds">Main commands</h3>
+        <p class="note" data-i18n="cmd_hint">Select a command to copy it. Replace any placeholders in &lt; &gt;.</p>
         <div class="cmds" id="sheet-cmds"></div>
-        <h3 id="sheet-toml-title" data-i18n="toml">Permissions in pumpkin.toml</h3>
-        <button class="toml" id="sheet-toml" type="button">
-          <span class="toml-head"><span class="toml-file">pumpkin.toml</span><span class="copy-hint" id="sheet-copy-hint" data-i18n="copy">Click to copy</span></span>
-          <code id="sheet-toml-code"></code>
-        </button>
-        <div class="sheet-foot">
-          <a class="btn btn-dl sheet-dl" id="sheet-dl" href="#"><span class="dl-icon" aria-hidden="true"></span><span id="sheet-dl-text"></span> <small class="size" id="sheet-dl-size"></small></a>
-          <p class="sheet-meta" id="sheet-meta"></p>
+        <div id="sheet-config">
+          <h3 data-i18n="toml">Sandbox permissions</h3>
+          <div class="snippet">
+            <div><code>pumpkin.toml</code><button id="sheet-toml" class="text-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span data-i18n="copy">Copy</span></button></div>
+            <pre id="sheet-toml-code"></pre>
+          </div>
         </div>
+        <p class="note"><span data-i18n="settings">Settings</span> <code id="sheet-path"></code></p>
+        <a class="sub-link" id="sheet-install" href="#install"><span data-i18n="install_title">Installation</span><svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg></a>
       </div>
     </div>
   </div>
+  <div class="toast" role="status" id="sheet-toast"></div>
 </dialog>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<script src="app.js" defer></script>
+<dialog class="manual" id="manual" aria-labelledby="manual-title">
+  <h2 id="manual-title" data-i18n="copy_blocked">Copy manually</h2>
+  <p data-i18n="manual_hint">Clipboard access was blocked. Select and copy the text below.</p>
+  <pre tabindex="0" id="manual-text"></pre>
+  <button class="btn ghost small" type="button" id="manual-close" data-i18n="close">Close</button>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
 </body>
 </html>

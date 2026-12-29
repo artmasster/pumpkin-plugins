@@ -32,7 +32,7 @@
 <meta name="twitter:description" content="Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.">
 <meta name="twitter:image" content="https://pk-plugin.mcsv.me/og.jpg">
 <meta name="twitter:image:alt" content="We have 37 plugins for PumpkinMC, written in Rust, with a selection of plugin icons">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pk-plugin.mcsv.me/#site","url":"https://pk-plugin.mcsv.me/","name":"Pumpkin Plugins","inLanguage":["en","th"],"publisher":{"@id":"https://mcsv.me/#org"}},{"@type":"Organization","@id":"https://mcsv.me/#org","name":"MCSV","url":"https://mcsv.me/"},{"@type":"SoftwareApplication","@id":"https://pk-plugin.mcsv.me/#app","name":"Pumpkin Plugins","url":"https://pk-plugin.mcsv.me/","image":"https://pk-plugin.mcsv.me/og.jpg","description":"Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.","applicationCategory":"GameApplication","applicationSubCategory":"Minecraft server plugins","operatingSystem":"Pumpkin 0.2.2 (Minecraft 26.3)","softwareVersion":"0.10.1","datePublished":"2026-11-20","downloadUrl":"https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://mcsv.me/#org"},"sameAs":["https://github.com/artmasster/pumpkin-plugins"]},{"@type":"ItemList","name":"All 37 plugins","numberOfItems":37,"itemListElement":[{"@type":"ListItem","position":1,"url":"https://pk-plugin.mcsv.me/#basics","name":"Basics (CMI / EssentialsX)","description":"Set homes and warps, teleport, manage ranks and chat, give kits and run the economy."},
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pk-plugin.mcsv.me/#site","url":"https://pk-plugin.mcsv.me/","name":"Pumpkin Plugins","inLanguage":["en","th"],"publisher":{"@id":"https://mcsv.me/#org"}},{"@type":"Organization","@id":"https://mcsv.me/#org","name":"MCSV","url":"https://mcsv.me/"},{"@type":"SoftwareApplication","@id":"https://pk-plugin.mcsv.me/#app","name":"Pumpkin Plugins","url":"https://pk-plugin.mcsv.me/","image":"https://pk-plugin.mcsv.me/og.jpg","description":"Browse 37 free, open-source Rust plugins for PumpkinMC. Search by Paper plugin or command, check permissions and download individual files or the full ZIP.","applicationCategory":"GameApplication","applicationSubCategory":"Minecraft server plugins","operatingSystem":"Pumpkin 0.2.2 (Minecraft 26.3)","softwareVersion":"0.11.0","datePublished":"2026-12-29","downloadUrl":"https://github.com/artmasster/pumpkin-plugins/releases/download/v0.11.0/pumpkin-plugins-0.11.0.zip","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://mcsv.me/#org"},"sameAs":["https://github.com/artmasster/pumpkin-plugins"]},{"@type":"ItemList","name":"All 37 plugins","numberOfItems":37,"itemListElement":[{"@type":"ListItem","position":1,"url":"https://pk-plugin.mcsv.me/#basics","name":"Basics (CMI / EssentialsX)","description":"Set homes and warps, teleport, manage ranks and chat, give kits and run the economy."},
 {"@type":"ListItem","position":2,"url":"https://pk-plugin.mcsv.me/#perms","name":"Perms (LuckPerms)","description":"Manage groups, inheritance, prefixes and temporary permissions with familiar /lp commands."},
 {"@type":"ListItem","position":3,"url":"https://pk-plugin.mcsv.me/#login","name":"Login (AuthMe)","description":"Protect names on offline-mode servers with registration and password login."},
 {"@type":"ListItem","position":4,"url":"https://pk-plugin.mcsv.me/#placeholders","name":"Placeholders (PlaceholderAPI)","description":"Use variables like %player_name%, balances and group prefixes in other plugins."},
@@ -74,7 +74,7 @@
 <link rel="preload" href="fonts/sarabun-400-latin.v1.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/sarabun-700-latin.v1.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css?v=20261230">
-<script src="app.js?v=20261230.1" defer></script>
+<script src="app.js?v=20261230.2" defer></script>
 </head>
 <body id="top">
 <svg class="symbols" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -147,7 +147,7 @@
         </h1>
         <p class="lede rise" data-i18n="lede">Find a Pumpkin plugin by its Paper name or in-game command. Download one or get the full set for free.</p>
         <div class="cta rise">
-          <a class="btn primary" id="hero-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="cta_zip">Download all</span><span class="btn-meta" id="hero-ver">v0.10.1</span></a>
+          <a class="btn primary" id="hero-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.11.0/pumpkin-plugins-0.11.0.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="cta_zip">Download all</span><span class="btn-meta" id="hero-ver">v0.11.0</span></a>
           <a class="btn ghost" href="#plugins"><span data-i18n="cta_browse">Browse plugins</span><svg class="icon" aria-hidden="true"><use href="#i-down"></use></svg></a>
         </div>
       </div>
@@ -212,17 +212,17 @@
         <article class="latest panel reveal">
           <div class="latest-head">
             <span class="badge current" data-i18n="rel_latest">Latest release</span>
-            <time id="latest-date" datetime="2026-11-20">Nov 20, 2026</time>
+            <time id="latest-date" datetime="2026-12-29">Dec 29, 2026</time>
           </div>
-          <h3 id="latest-ver">v0.10.1</h3>
-          <p id="latest-text">The collection grows to 37 plugins. The 16 new downloads include NPCs, jobs, quests, clans, a marketplace, crates, pets and crops.</p>
+          <h3 id="latest-ver">v0.11.0</h3>
+          <p id="latest-text">All 37 plugins now keep the last working settings on a failed reload. Market payments, item delivery and land protection have been updated. Pregen resumes large jobs faster.</p>
           <p class="package" data-i18n="rel_package">Includes 36 WASM plugins, Pregen for Linux x86-64, a <code>pumpkin.toml.example</code> file and checksums.</p>
           <div class="cta">
-            <a class="btn primary" id="latest-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/pumpkin-plugins-0.10.1.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="rel_zip">Download ZIP</span><span class="btn-meta" id="latest-zip-size">21.8 MB</span></a>
-            <a class="sub-link" id="checksums" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.10.1/SHA256SUMS"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>SHA256SUMS</a>
+            <a class="btn primary" id="latest-zip" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.11.0/pumpkin-plugins-0.11.0.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span data-i18n="rel_zip">Download ZIP</span><span class="btn-meta" id="latest-zip-size">21.9 MB</span></a>
+            <a class="sub-link" id="checksums" href="https://github.com/artmasster/pumpkin-plugins/releases/download/v0.11.0/SHA256SUMS"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>SHA256SUMS</a>
           </div>
           <div class="release-links">
-            <a class="sub-link" id="latest-gh" href="https://github.com/artmasster/pumpkin-plugins/releases/tag/v0.10.1" rel="noopener" target="_blank"><span data-i18n="rel_github">Release on GitHub</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+            <a class="sub-link" id="latest-gh" href="https://github.com/artmasster/pumpkin-plugins/releases/tag/v0.11.0" rel="noopener" target="_blank"><span data-i18n="rel_github">Release on GitHub</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
             <a class="sub-link" href="https://github.com/artmasster/pumpkin-plugins/releases.atom" rel="noopener" target="_blank"><span data-i18n="feed">Release feed (Atom)</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
           </div>
         </article>

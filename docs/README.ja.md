@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Rust で書かれた PumpkinMC 用の 37 個のプラグイン。LuckPerms、EssentialsX、WorldEdit などの代わりに" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins、PumpkinMC 用の無料 Rust プラグイン 37 個。空に浮かぶ島とかぼちゃの家" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>

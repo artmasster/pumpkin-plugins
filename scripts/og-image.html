@@ -1,60 +1,46 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- The share picture site/og.jpg (1200x630). Render: scripts/og-image.sh -->
 <meta charset="utf-8">
+<title>Pumpkin Plugins share card</title>
 <style>
-@font-face { font-family: P; font-weight: 700; src: url('../site/fonts/playpen-sans-thai-700-thai.woff2') format('woff2'); unicode-range: U+0E01-0E5B; }
-@font-face { font-family: P; font-weight: 700; src: url('../site/fonts/playpen-sans-thai-700-latin.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
-@font-face { font-family: P; font-weight: 500; src: url('../site/fonts/playpen-sans-thai-500-thai.woff2') format('woff2'); unicode-range: U+0E01-0E5B; }
-@font-face { font-family: P; font-weight: 500; src: url('../site/fonts/playpen-sans-thai-500-latin.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
-* { box-sizing: border-box; margin: 0; }
-html, body { width: 1200px; height: 630px; overflow: hidden; }
-body { position: relative; font-family: P, sans-serif; color: #eef0ff; background: #0a0b1e;
-  background-image:
-    radial-gradient(700px 420px at 92% -8%, rgba(155,123,255,.35), transparent 60%),
-    radial-gradient(520px 380px at -6% 40%, rgba(94,230,255,.18), transparent 60%),
-    radial-gradient(600px 360px at 55% 118%, rgba(255,138,31,.22), transparent 60%); }
-body::before { content: ''; position: absolute; inset: 0; opacity: .55;
-  background-image: linear-gradient(rgba(160,170,255,.14) 1px, transparent 1px), linear-gradient(90deg, rgba(160,170,255,.14) 1px, transparent 1px);
-  background-size: 48px 48px; -webkit-mask-image: radial-gradient(ellipse at 30% 40%, #000, transparent 75%); }
-.copy { position: absolute; left: 70px; top: 48px; width: 620px; }
-.tag { display: inline-flex; align-items: center; gap: 10px; padding: 6px 16px; border: 1px solid rgba(160,170,255,.3); border-radius: 999px; font-size: 20px; font-weight: 500; color: #a3a8d6; background: rgba(255,255,255,.04); }
-.tag i { width: 10px; height: 10px; border-radius: 50%; background: #5dff9b; box-shadow: 0 0 10px #5dff9b; }
-.pre { margin-top: 28px; font-size: 40px; font-weight: 700; line-height: 1.1; color: #a3a8d6; }
-.big { display: flex; align-items: baseline; gap: 18px; margin-top: -6px; }
-.alt { margin-top: 10px; font-size: 22px; white-space: nowrap; font-weight: 500; color: #a3a8d6; }
-.sub b.rust { color: #5ee6ff; background: linear-gradient(90deg, rgba(94,230,255,.2), rgba(94,230,255,.05)); }
-.n { font-size: 150px; line-height: 1; font-weight: 700; color: transparent; background: linear-gradient(170deg, #fff 10%, #ffb347 45%, #ff8a1f 80%); -webkit-background-clip: text; filter: drop-shadow(0 10px 34px rgba(255,138,31,.5)); }
-.w { font-size: 64px; font-weight: 700; line-height: 1.2; }
-.sub { margin-top: 0; font-size: 46px; font-weight: 700; line-height: 1.4; }
-.sub b { color: #ff8a1f; padding: 0 .12em; border-radius: .18em; background: linear-gradient(90deg, rgba(255,138,31,.22), rgba(255,138,31,.06)); }
-.foot { position: absolute; left: 70px; bottom: 56px; display: flex; align-items: center; gap: 16px; font-size: 26px; font-weight: 700; }
-.cube { width: 22px; height: 22px; background: linear-gradient(135deg, #ffb347, #ff8a1f); box-shadow: 5px 5px 0 rgba(255,138,31,.35), 0 0 20px rgba(255,138,31,.6); transform: rotate(18deg); }
-.foot em { font-style: normal; } .foot span { color: #ff8a1f; }
-.foot small { margin-left: 8px; font-size: 20px; font-weight: 500; color: #a3a8d6; }
-.wall { position: absolute; right: -40px; top: 50%; display: grid; grid-template-columns: repeat(4, 118px); gap: 18px; transform: translateY(-50%) perspective(1100px) rotateY(-16deg) rotateX(6deg) rotateZ(-4deg); }
-.wall img { width: 118px; height: 118px; border-radius: 24px; box-shadow: 0 16px 34px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); }
-.wall img:nth-child(4n+1) { transform: translateY(26px); }
-.wall img:nth-child(4n+3) { transform: translateY(-18px); }
+@font-face { font-family: "Playpen Sans Thai"; font-weight: 700; src: url('../site/fonts/playpen-sans-thai-700-latin.woff2') format('woff2'); }
+@font-face { font-family: "Sarabun"; font-weight: 700; src: url('../site/fonts/sarabun-700-latin.v1.woff2') format('woff2'); }
+body { background: #0a101e; margin: 0; }
+svg { display: block; width: 100%; max-width: 1200px; height: auto; margin: auto; }
 </style>
 </head>
 <body>
-<div class="wall" id="wall"></div>
-<div class="copy">
-  <p class="tag"><i></i>Pumpkin 0.2.2 · Minecraft 26.3</p>
-  <p class="pre">We have</p>
-  <div class="big"><span class="n">37</span><span class="w">plugins</span></div>
-  <p class="sub">for <b>PumpkinMC</b><br>written in <b class="rust">Rust</b></p>
-  <p class="alt">Instead of LuckPerms, EssentialsX, WorldEdit…</p>
-</div>
-<p class="foot"><i class="cube"></i><em>pk<span>-plugin</span>.mcsv.me</em><small>open source · free download</small></p>
-<script>
-for (const id of ['basics','perms','worldtools','npcs','claims','pets','login','crates','models','cosmetics','clans','mobs','jobs','customitems','crops','blocklog']) {
-  const img = document.createElement('img');
-  img.src = `../site/img/${id}.webp`;
-  document.getElementById('wall').append(img);
-}
-</script>
+<!-- scripts/og-image.sh renders this SVG using the same fonts and art as the site. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="630" viewBox="0 0 1200 630">
+  <title>Pumpkin Plugins, 37 free Rust plugins for PumpkinMC</title>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#070f22"/>
+      <stop offset=".54" stop-color="#0e2344"/>
+      <stop offset="1" stop-color="#071426"/>
+    </linearGradient>
+    <linearGradient id="horizon">
+      <stop stop-color="#081226"/>
+      <stop offset=".445" stop-color="#08162e"/>
+      <stop offset=".75" stop-color="#08162e" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#08162e" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffc45d"/>
+      <stop offset="1" stop-color="#ff8021"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#night)"/>
+  <image xlink:href="../site/img/island.webp" x="305" y="0" width="945" height="630"/>
+  <rect width="690" height="630" fill="url(#horizon)"/>
+  <image xlink:href="../site/img/pumpkin-plugins.webp" x="54" y="56" width="96" height="96"/>
+  <g font-family="Playpen Sans Thai" font-weight="700" fill="#fffaf0">
+    <text x="164" y="115" font-size="33">pk<tspan fill="#ffa549">-plugin</tspan>.mcsv.me</text>
+    <text x="54" y="285" font-size="106" letter-spacing="-4">Pumpkin</text>
+    <text x="54" y="433" font-size="122" letter-spacing="-5" fill="url(#sun)">Plugins</text>
+  </g>
+  <text x="62" y="548" font-family="Sarabun" font-weight="700" font-size="33" fill="#e1ecff"><tspan fill="#73e8cf">37 free</tspan> Rust plugins for PumpkinMC</text>
+</svg>
 </body>
 </html>

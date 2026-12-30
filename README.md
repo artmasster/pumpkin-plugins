@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="site/og.jpg" alt="37 plugins for PumpkinMC, written in Rust, instead of LuckPerms, EssentialsX, WorldEdit and more" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="site/og.jpg" alt="Pumpkin Plugins, 37 free Rust plugins for PumpkinMC. A glowing pumpkin house on a floating island." width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>

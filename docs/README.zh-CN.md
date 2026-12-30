@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="37 个用 Rust 编写的 PumpkinMC 插件，可替代 LuckPerms、EssentialsX、WorldEdit 等" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins，37 个适用于 PumpkinMC 的免费 Rust 插件。浮岛上的南瓜屋" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>

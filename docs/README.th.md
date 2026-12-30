@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="ปลั๊กอิน 37 ตัวสำหรับ PumpkinMC เขียนด้วย Rust ใช้แทน LuckPerms, EssentialsX, WorldEdit และอื่น ๆ" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins รวมปลั๊กอิน Rust ฟรี 37 ตัวสำหรับ PumpkinMC พร้อมภาพบ้านฟักทองบนเกาะลอย" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>

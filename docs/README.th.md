@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins รวมปลั๊กอิน Rust ฟรี 37 ตัวสำหรับ PumpkinMC พร้อมภาพบ้านฟักทองบนเกาะลอย" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins รวมปลั๊กอิน Rust ฟรี 52 ตัวสำหรับ PumpkinMC พร้อมภาพบ้านฟักทองบนเกาะลอย" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>
 
 <p align="center">
-  ปลั๊กอิน 37 ตัวสำหรับ <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a> เซิร์ฟเวอร์ Minecraft Java ที่เขียนด้วย Rust
+  ปลั๊กอิน 52 ตัวสำหรับ <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a> เซิร์ฟเวอร์ Minecraft Java ที่เขียนด้วย Rust
 </p>
 
 <p align="center">
@@ -78,6 +78,21 @@
 | <img src="../site/img/pets.webp" alt="" width="40"> | `pets` | MyPet | สัตว์เลี้ยงเดินตาม (วาร์ปตามเมื่อห่าง) ตีไม่ตาย ขี่ได้โดยบังคับด้วยปุ่มที่ผู้เล่นกด ตั้งชื่อได้ และใส่โมเดลของ Models ได้ | `/pets` `/pets call` `/pets dismiss` `/pets name` |
 | <img src="../site/img/graves.webp" alt="" width="40"> | `graves` | GravesX | ตายแล้วของ 36 ช่อง เกราะ และมือรองเข้าหลุมศพที่จุดตาย เจ้าของได้คืนครบตำแหน่งเดิม คนอื่นเปิดได้หลัง `public-minutes` หลุมหายหลัง `expire-minutes` | `/graves` `/graves list all` `/graves tp` |
 | <img src="../site/img/veinminer.webp" alt="" width="40"> | `veinminer` | VeinMiner / TreeCapitator | ย่อแล้วขุดแร่หรือตัดไม้ทั้งสายด้วยเครื่องมือที่ถูก สูงสุด `max-blocks` ของเข้ากระเป๋า เครื่องมือสึกทีละบล็อกและหยุดก่อนพัง เว้นที่ดินที่มีคนจอง | `/veinminer` (เปิดหรือปิดของตัวเอง) |
+| <img src="../site/img/waypoints.webp" alt="" width="40"> | `waypoints` | SetWaypoints | บันทึกพิกัดส่วนตัว ดูทิศและระยะทางเหนือแถบไอเทม หรือส่งคำเชิญให้เพื่อนบันทึกจุดเดียวกัน | `/wp set <name>` `/wp list` `/wp show <name>` `/wp track <name>` |
+| <img src="../site/img/playerwarps.webp" alt="" width="40"> | `playerwarps` | PlayerWarps | ให้ผู้เล่นสร้างจุดวาร์ปสาธารณะของตัวเอง เลือกจุดโปรด และตรวจพื้นที่ลงจอดก่อนเดินทาง | `/pw set <name>` `/pw list` `/pw visit <name>` `/pw mine` |
+| <img src="../site/img/portals.webp" alt="" width="40"> | `portals` | AdvancedPortals | กำหนดพื้นที่ประตูและทางออกให้ผู้เล่นเดินผ่าน ตรวจปลายทางและกันวาร์ปวน | `/portal list` `/portal info <name>` `/portal pos1` `/portal pos2` |
+| <img src="../site/img/parkour.webp" alt="" width="40"> | `parkour` | Parkour | สร้างสนามกระโดด บันทึกเวลาที่ดีที่สุดและดูอันดับรายสนาม ผู้เล่นต้องผ่านจุดตรวจตามลำดับ | `/parkour list` `/parkour info <name>` `/parkour start <name>` `/parkour stop` |
+| <img src="../site/img/sleepvote.webp" alt="" width="40"> | `sleepvote` | Harbor/BetterSleeping | โหวตให้เช้าหรือหยุดฝน นับเฉพาะผู้มีสิทธิ์ในโลกหลักที่ไม่ได้อยู่ในโหมดผู้ชม | `/sleepvote status` `/sleepvote night` `/sleepvote clear` `/sleepvote cancel` |
+| <img src="../site/img/polls.webp" alt="" width="40"> | `polls` | ServerPolls | ตั้งคำถามและตัวเลือกให้คนในเซิร์ฟโหวตคนละหนึ่งเสียง ปิดโพลแล้วดูผลรวมได้ | `/poll create 60 Next map? \| Forest \| Beach` `/poll status` `/poll vote 1` `/poll results` |
+| <img src="../site/img/reports.webp" alt="" width="40"> | `reports` | AdvancedReports | แจ้งปัญหาถึงทีมงาน ติดตามเรื่องของตัวเอง ผู้ดูแลรับเรื่อง บันทึกผล และดูประวัติได้ | `/report <player> <reason>` `/report mine` `/reports list` `/reports take <id>` |
+| <img src="../site/img/chatgames.webp" alt="" width="40"> | `chatgames` | ChatGames | เปิดเกมคิดเลขและพิมพ์คำในแชต ให้คะแนนคนตอบถูกคนแรกและจัดอันดับข้ามรอบ | `/chatgame status` `/chatgame answer <answer>` `/chatgame top` `/chatgame start math` |
+| <img src="../site/img/leaderboards.webp" alt="" width="40"> | `leaderboards` | ajLeaderboards | จัดอันดับจากสถิติในเกม ทั้งเวลาเล่น การกำจัดมอนสเตอร์และผู้เล่น การตาย กระโดด และระยะเดิน | `/lb list` `/lb me` `/lb player <name>` `/lb top time` |
+| <img src="../site/img/menus.webp" alt="" width="40"> | `menus` | DeluxeMenus | จัดไอคอนในเมนูช่องเก็บของ เปิดลิงก์ HTTPS หรือเรียกคำสั่งที่อนุญาตด้วยสิทธิ์ของผู้เล่น | `/menu` `/menu list` `/menu <name>` `/menu reload` |
+| <img src="../site/img/pvpcontrol.webp" alt="" width="40"> | `pvpcontrol` | PvPManager | ให้ผู้เล่นเลือกเปิด PvP ทั้งสองฝ่ายก่อนตีโดยตรง และล็อกการสลับระหว่างต่อสู้ | `/pvp status` `/pvp on` `/pvp off` `/pvp status <player>` |
+| <img src="../site/img/trade.webp" alt="" width="40"> | `trade` | TradeSystem | แลกของในมือกับผู้เล่นใกล้ตัว ดูรายการก่อนยืนยันทั้งคู่ ยกเลิกถ้าของเปลี่ยน | `/trade <player>` `/trade accept` `/trade status` `/trade confirm <id>` |
+| <img src="../site/img/vaults.webp" alt="" width="40"> | `vaults` | PlayerVaultsX | เก็บของส่วนตัวได้ 27 ช่องตามค่าเริ่มต้น ฝากทั้งกองที่ถือและถอนตามหมายเลขช่อง | `/vault deposit` `/pv list` `/pv deposit <slot>` `/pv withdraw <slot>` |
+| <img src="../site/img/redeem.webp" alt="" width="40"> | `redeem` | RedeemCodes | จัดแคมเปญโค้ดรางวัล ตั้งวันหมดอายุ จำนวนใช้รวมและต่อคน รับแต้ม หรือเพิ่มเงินผ่าน Basics | `/redeem <code>` `/redeem status` `/redeem claim` `/redeem reload` |
+| <img src="../site/img/voting.webp" alt="" width="40"> | `voting` | VotingPlugin/NuVotifier | แสดงเว็บโหวต นับผลที่ยืนยันผ่าน NuVotifier v2 หรือคอนโซล ดูอันดับและรับเงินผ่าน Basics | `/vote list` `/vote status` `/vote top` `/vote claim` |
 | <img src="../site/img/pregen.webp" alt="" width="40"> | `pregen` | Chunky | สร้างโลกล่วงหน้า หยุดพัก ทำต่อ และทำต่อหลังรีสตาร์ตได้ | `/pregen start` `/pregen pause` `/pregen continue` (`/chunky`) |
 
 ชื่ออย่าง LuckPerms, WorldEdit หรือ CoreProtect เป็นของโปรเจกต์นั้น ๆ ที่เอ่ยถึงในนี้เพียงเพื่อบอกว่าปลั๊กอินแต่ละตัวทำหน้าที่อะไร ปลั๊กอินชุดนี้ไม่ได้เกี่ยวข้องกับโปรเจกต์เหล่านั้น และไม่ได้รับการรับรองจากโปรเจกต์เหล่านั้น
@@ -88,7 +103,7 @@
 
 ## ติดตั้ง
 
-ปลั๊กอิน 36 ตัวเป็น WASM component (`<id>.wasm`) ทำงานใน sandbox ของ Pumpkin ส่วน `pregen` เป็น native library (`libpregen.so`, Linux x86-64) เพราะ WASM API ของ Pumpkin โหลดหรือสร้าง chunk ไม่ได้
+ปลั๊กอิน 51 ตัวเป็น WASM component (`<id>.wasm`) ทำงานใน sandbox ของ Pumpkin ส่วน `pregen` เป็น native library (`libpregen.so`, Linux x86-64) เพราะ WASM API ของ Pumpkin โหลดหรือสร้าง chunk ไม่ได้
 
 1. วางไฟล์ในโฟลเดอร์ `plugins/` ของเซิร์ฟ
 2. ปลั๊กอิน WASM ต้องได้รับสิทธิ์ sandbox ใน `pumpkin.toml` ไม่อย่างนั้นเซิร์ฟจะถามใน console ทุกครั้งที่เปิด:
@@ -104,6 +119,7 @@
    |---|---|---|
    | `perms`, `discordlink`, `resourcepack`, `skins`, `imagemap` | `http.outbound`, `network.dns` | เว็บแก้สิทธิ์, Discord, hash ของ pack, skin จาก Mojang, ดาวน์โหลดรูป |
    | `worldmap`, `customitems`, `models` | `network.tcp.bind` | เว็บแผนที่ในตัว และการให้ดาวน์โหลด resource pack ของ CustomItems กับ Models ถ้าไม่ได้สิทธิ์นี้ปลั๊กอินจะไม่ถูกโหลดเลย |
+   | `voting` | `network.tcp.bind` | ใช้รับผล NuVotifier v2 หลังตั้งค่าเว็บและพอร์ต TCP เพิ่มเติม ค่าเริ่มต้นปิดตัวรับไว้ |
 
 3. รีสตาร์ตเซิร์ฟ console จะพิมพ์ `Loaded <id> (<version>)` ของแต่ละตัว
 
@@ -111,9 +127,11 @@
 
 `pregen` แบบ native ผูกกับ Pumpkin รุ่นเดียวแบบตรงตัว ใช้ build ที่ทำมาสำหรับ tag ของ Pumpkin ที่คุณใช้ หรือ build เองหลังเปลี่ยน tag ใน `Cargo.toml` ส่วนปลั๊กอิน WASM ยังโหลดได้บน Pumpkin รุ่นใหม่กว่า
 
-## อัปเดตเป็น 0.11.0
+## อัปเดตเป็น 0.12.0
 
-สำรอง `plugins/data/` และ `pumpkin.toml` ก่อนเปลี่ยนไฟล์ปลั๊กอินที่ใช้อยู่ แนะนำให้อัปเดต Basics, Market, Jobs และตัวอื่นที่ใช้เงินหรือไอเท็มร่วมกันให้เป็นรุ่นเดียวกัน คัดลอกเฉพาะสิทธิ์ของตัวที่ใช้จาก `pumpkin.toml.example` ไปใส่ในไฟล์ตั้งค่าเดิม
+[คู่มือปลั๊กอินใหม่ 15 ตัว](guide-0.12.th.md) มีวิธีตั้งค่า สิทธิ์ การกู้ข้อมูล และข้อจำกัด Vaults เก็บของในข้อมูลผู้เล่นของโลก ส่วน Voting และ Redeem ปิดการแจกรางวัลไว้ตอนเริ่มต้น
+
+สำรอง ข้อมูลผู้เล่นในโลก `plugins/data/` และ `pumpkin.toml` ก่อนเปลี่ยนไฟล์ปลั๊กอินที่ใช้อยู่ แนะนำให้อัปเดต Basics, Market, Jobs และตัวอื่นที่ใช้เงินหรือไอเท็มร่วมกันให้เป็นรุ่นเดียวกัน คัดลอกเฉพาะสิทธิ์ของตัวที่ใช้จาก `pumpkin.toml.example` ไปใส่ในไฟล์ตั้งค่าเดิม
 
 หากโหลด TOML ใหม่ไม่ผ่าน ปลั๊กอินจะใช้ค่าที่กำลังทำงานอยู่ต่อ ให้แก้ไฟล์แล้วสั่งโหลดใหม่ ถ้า Login, Claims, Regions หรือ Motd แจ้งว่าอ่านข้อมูลเดิมไม่ได้ ให้กู้ไฟล์นั้นจากสำเนาที่ใช้งานได้ แล้วใช้ `/auth reload`, `/claims reload`, `/rg reload` หรือ `/maintenance reload` ตามลำดับ การลบไฟล์ข้อมูลอาจทำให้บัญชีหรือสิทธิ์ที่ดินหายได้
 

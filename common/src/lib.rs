@@ -7,11 +7,15 @@ pub mod files;
 pub mod game;
 pub mod inventory;
 pub mod items;
+pub mod kit;
 mod json;
 pub mod names;
 pub mod particles;
+pub mod payouts;
 pub mod sha1;
+pub mod stack;
 pub mod tables;
+pub mod travel;
 
 use std::path::PathBuf;
 use std::collections::BTreeSet;
@@ -31,7 +35,11 @@ static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Remember the plugin data folder (call once in `on_load`).
 pub fn init_data_dir(path: String) {
-    let _ = DATA_DIR.set(PathBuf::from(path));
+    if DATA_DIR.set(PathBuf::from(path)).is_ok() {
+        // A crash can skip on_unload. Clear the previous run before validation,
+        // so a failed startup cannot look healthy to the control panel.
+        mark_stopped();
+    }
 }
 
 /// Path inside the plugin data folder.

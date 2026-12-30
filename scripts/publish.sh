@@ -62,6 +62,21 @@ WASM_PLUGINS=(
   "veinminer|VeinMiner|fs.read.data fs.write.data|veinminer version;veinminer reload;veinminer;vm;vm status"
   "regions|Regions|fs.read.data fs.write.data|rg version;rg list;rg info __global__;rg flag __global__ pvp deny;rg flag __global__ pvp;rg flag __global__ pvp none;rg flag __global__ pvp;rg priority x 1;rg remove x;rg reload"
   "chatguard|ChatGuard|fs.read.data fs.write.data|chatguard version;chatguard test hello there;chatguard test fuck you;chatguard reload"
+  "waypoints|Waypoints|fs.read.data fs.write.data|wp version;wp list;waypoints reload"
+  "playerwarps|PlayerWarps|fs.read.data fs.write.data|pwarp version;pw list;pw reload"
+  "portals|Portals|fs.read.data fs.write.data|portal version;portal list;portal reload"
+  "parkour|Parkour|fs.read.data fs.write.data|parkour version;parkour list;parkour reload"
+  "sleepvote|SleepVote|fs.read.data fs.write.data|sleepvote version;sleepvote status;sleepvote reload"
+  "polls|Polls|fs.read.data fs.write.data|poll version;poll status;poll results;poll reload"
+  "reports|Reports|fs.read.data fs.write.data|report version;report list;report reload"
+  "chatgames|ChatGames|fs.read.data fs.write.data|chatgame version;chatgame top;chatgame status;chatgame reload"
+  "leaderboards|Leaderboards|fs.read.data fs.write.data|leaderboard version;lb list;lb top;lb reload"
+  "menus|Menus|fs.read.data fs.write.data|menu version;menu list;menu reload"
+  "pvpcontrol|PvPControl|fs.read.data fs.write.data|pvp version;pvp status;pvp reload"
+  "trade|Trade|fs.read.data fs.write.data|trade version;trade help;trade reload"
+  "vaults|Vaults|fs.read.data fs.write.data|vault version;vault help;vault reload"
+  "redeem|Redeem|fs.read.data fs.write.data|redeem version;redeem status;redeem reload"
+  "voting|Voting|fs.read.data fs.write.data network.tcp.bind|vote version;vote list;vote top;vote reload"
   "voice|Voice|fs.read.data fs.write.data network.udp network.dns|voice status;voice 123456;voicemute Nobody;voiceunmute Nobody;voice"
 )
 
@@ -108,7 +123,7 @@ done
 # (c::mark_running in on_load); Models, Mobs and the 0.10.0 set first shipped without it
 for id in "${IDS[@]}"; do
   src="$ROOT/$id/src"; [ -d "$src" ] || src="$ROOT/$id-plugin/src"
-  grep -rqE 'mark_running|"status\.json"' "$src" || { echo "$id never writes status.json (c::mark_running): the panel would show it as waiting for a restart" >&2; exit 1; }
+  grep -rqE 'mark_running|"status\.json"|register_plugin!\(kit::App<' "$src" || { echo "$id never writes status.json (c::mark_running): the panel would show it as waiting for a restart" >&2; exit 1; }
 done
 
 # The Pumpkin release this tag ships, checked against its own checksums
@@ -155,7 +170,7 @@ for p in pregen "${IDS[@]}"; do
   fi
 done
 if ! grep -q 'Server is now running' "$WORK/smoke.log" || ! grep -q 'The server has stopped' "$WORK/smoke.log" ||
-   grep -Eiq 'panicked|wasm trap|failed to load plugin|error while executing at wasm' "$WORK/smoke.log"; then
+   grep -Eiq 'panicked|wasm trap|failed to (load|initialize) plugin|error while executing at wasm' "$WORK/smoke.log"; then
   echo "Unclean smoke test (log: $WORK/smoke.log)" >&2
   exit 1
 fi

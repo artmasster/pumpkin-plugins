@@ -274,7 +274,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "basics"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "bedrock"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "customitems",
  "libc",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "blocklog"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -466,8 +466,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatgames"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "chatguard"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -497,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "claims"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -508,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "clans"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -518,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "cleaner"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -612,7 +623,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cosmetics"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -647,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "crates"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -697,7 +708,7 @@ checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
 name = "crops"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -858,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "customitems"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "mcsv-pack",
@@ -960,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "discordlink"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -1151,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "furniture"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -1297,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "graves"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -1611,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "imagemap"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "jpeg-decoder",
  "mcsv-common",
@@ -1735,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "jobs"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -1788,6 +1799,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "leaderboards"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1832,7 +1854,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "login"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "argon2",
  "getrandom 0.3.4",
@@ -1862,7 +1884,7 @@ checksum = "373f5eceeeab7925e0c1098212f2fbc4d416adec9d35051a6ab251e824c1854a"
 
 [[package]]
 name = "market"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -1887,7 +1909,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mcbot"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "flate2",
  "pumpkin-data",
@@ -1895,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "mcsv-common"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "pumpkin-plugin-api",
  "serde",
@@ -1908,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "mcsv-pack"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde_json",
@@ -1916,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "mcsv-web"
-version = "0.11.0"
+version = "0.12.0"
 
 [[package]]
 name = "md-5"
@@ -1947,6 +1969,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "menus"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -1995,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "mobs"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2006,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "models"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "mcsv-pack",
@@ -2019,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2030,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "motd"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2112,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "npcs"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2274,6 +2307,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "parkour"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "password-hash"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2321,7 +2365,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perms"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2333,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "pets"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2413,7 +2457,18 @@ dependencies = [
 
 [[package]]
 name = "placeholders"
-version = "0.11.0"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "playerwarps"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -2446,6 +2501,28 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "polls"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "portals"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -2486,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "pregen"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "libc",
  "pumpkin-api-macros",
@@ -2882,8 +2959,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pvpcontrol"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "quests"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3025,6 +3113,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "redeem"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3058,7 +3157,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "regions"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3073,6 +3172,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "663ba70707f96e871406fe10d68128412e619b06d1d47cb91c3a4c6501176240"
 dependencies = [
  "bytecheck",
+]
+
+[[package]]
+name = "reports"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -3115,7 +3225,7 @@ dependencies = [
 
 [[package]]
 name = "resourcepack"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3126,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "rewards"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3627,7 +3737,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scripts"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3861,7 +3971,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skills"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3872,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "skins"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -3886,6 +3996,17 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "sleepvote"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
 
 [[package]]
 name = "slotmap"
@@ -4027,7 +4148,7 @@ dependencies = [
 
 [[package]]
 name = "tablist"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -4380,6 +4501,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "trade"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4500,8 +4632,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vaults"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "veinminer"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "pumpkin-plugin-api",
@@ -4517,7 +4660,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voice"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "hmac 0.12.1",
  "mcsv-common",
@@ -4525,6 +4668,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "voting"
+version = "0.12.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -4648,6 +4806,17 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "semver",
+]
+
+[[package]]
+name = "waypoints"
+version = "0.12.0"
+dependencies = [
+ "mcsv-common",
+ "pumpkin-plugin-api",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -5037,7 +5206,7 @@ dependencies = [
 
 [[package]]
 name = "worldmap"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "mcsv-web",
@@ -5050,7 +5219,7 @@ dependencies = [
 
 [[package]]
 name = "worldtools"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "mcsv-common",
  "miniz_oxide 0.8.9",

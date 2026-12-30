@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins、PumpkinMC 用の無料 Rust プラグイン 37 個。空に浮かぶ島とかぼちゃの家" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins、PumpkinMC 用の無料 Rust プラグイン 52 個。空に浮かぶ島とかぼちゃの家" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>
 
 <p align="center">
-  Rust で書かれた Minecraft Java サーバー <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a> 用の 37 個のプラグインです。
+  Rust で書かれた Minecraft Java サーバー <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a> 用の 52 個のプラグインです。
 </p>
 
 <p align="center">
@@ -78,6 +78,21 @@ Paper や Spigot の `.jar` プラグインは Pumpkin では動きません。�
 | <img src="../site/img/pets.webp" alt="" width="40"> | `pets` | MyPet | ついてくる（離れるとワープする）ペット。攻撃を受けず、プレイヤーのキー操作で乗って動かせ、名前を付けられ、Models のモデルを着せられます | `/pets` `/pets call` `/pets dismiss` `/pets name` |
 | <img src="../site/img/graves.webp" alt="" width="40"> | `graves` | GravesX | 死ぬと 36 スロット、防具、オフハンドがその場の墓に入ります。持ち主は同じスロットにすべて取り戻せ、ほかの人は `public-minutes` 後に開けられ、`expire-minutes` 後に消えます | `/graves` `/graves list all` `/graves tp` |
 | <img src="../site/img/veinminer.webp" alt="" width="40"> | `veinminer` | VeinMiner / TreeCapitator | しゃがんで正しい道具を使うと、鉱脈や木を `max-blocks` までまとめて掘る、または伐採。ドロップはインベントリへ入り、道具はブロックごとに消耗して壊れる前に止まります。保護された土地は対象外です | `/veinminer`（自分の有効と無効を切り替え） |
+| <img src="../site/img/waypoints.webp" alt="" width="40"> | `waypoints` | SetWaypoints | ピンを登録して方向と距離を表示。招待で友達に共有できます。 | `/wp set <name>` `/wp list` `/wp show <name>` `/wp track <name>` |
+| <img src="../site/img/playerwarps.webp" alt="" width="40"> | `playerwarps` | PlayerWarps | プレイヤーの公開ワープとお気に入り。読み込み済みの安全な地点へ移動します。 | `/pw set <name>` `/pw list` `/pw visit <name>` `/pw mine` |
+| <img src="../site/img/portals.webp" alt="" width="40"> | `portals` | AdvancedPortals | 入口の範囲と出口を指定して、歩いて通れるゲートを作ります。 | `/portal list` `/portal info <name>` `/portal pos1` `/portal pos2` |
+| <img src="../site/img/parkour.webp" alt="" width="40"> | `parkour` | Parkour | チェックポイント付きのコースを作成し、自己記録と順位を表示します。 | `/parkour list` `/parkour info <name>` `/parkour start <name>` `/parkour stop` |
+| <img src="../site/img/sleepvote.webp" alt="" width="40"> | `sleepvote` | Harbor/BetterSleeping | オーバーワールドで投票して朝にするか、雨を止めます。 | `/sleepvote status` `/sleepvote night` `/sleepvote clear` `/sleepvote cancel` |
+| <img src="../site/img/polls.webp" alt="" width="40"> | `polls` | ServerPolls | 制限時間付きのアンケート。1 人 1 票で、終了後に集計します。 | `/poll create 60 Next map? \| Forest \| Beach` `/poll status` `/poll vote 1` `/poll results` |
+| <img src="../site/img/reports.webp" alt="" width="40"> | `reports` | AdvancedReports | プレイヤーの通報、スタッフによる担当・解決、対応履歴の確認。 | `/report <player> <reason>` `/report mine` `/reports list` `/reports take <id>` |
+| <img src="../site/img/chatgames.webp" alt="" width="40"> | `chatgames` | ChatGames | チャットで計算や単語の早打ちに挑戦。得点を記録します。 | `/chatgame status` `/chatgame answer <answer>` `/chatgame top` `/chatgame start math` |
+| <img src="../site/img/leaderboards.webp" alt="" width="40"> | `leaderboards` | ajLeaderboards | プレイ時間や歩いた距離など、6 項目の統計と順位。 | `/lb list` `/lb me` `/lb player <name>` `/lb top time` |
+| <img src="../site/img/menus.webp" alt="" width="40"> | `menus` | DeluxeMenus | プレイヤー自身の権限でコマンドを実行するメニューと HTTPS リンク。 | `/menu` `/menu list` `/menu <name>` `/menu reload` |
+| <img src="../site/img/pvpcontrol.webp" alt="" width="40"> | `pvpcontrol` | PvPManager | 両者が同意した場合だけ直接攻撃を許可。戦闘中は切り替えを制限します。 | `/pvp status` `/pvp on` `/pvp off` `/pvp status <player>` |
+| <img src="../site/img/trade.webp" alt="" width="40"> | `trade` | TradeSystem | 近くの 2 人が互いの手持ちアイテムを確認し、双方の承認で交換します。 | `/trade <player>` `/trade accept` `/trade status` `/trade confirm <id>` |
+| <img src="../site/img/vaults.webp" alt="" width="40"> | `vaults` | PlayerVaultsX | 個人用の倉庫にスタック単位で預け入れ、番号を指定して引き出します。 | `/vault deposit` `/pv list` `/pv deposit <slot>` `/pv withdraw <slot>` |
+| <img src="../site/img/redeem.webp" alt="" width="40"> | `redeem` | RedeemCodes | 有効期限と利用回数を設定できる報酬コード。ポイントや Basics の通貨を付与します。 | `/redeem <code>` `/redeem status` `/redeem claim` `/redeem reload` |
+| <img src="../site/img/voting.webp" alt="" width="40"> | `voting` | VotingPlugin/NuVotifier | 投票サイトのリンク、NuVotifier v2 またはコンソールによる投票受付、順位と報酬。 | `/vote list` `/vote status` `/vote top` `/vote claim` |
 | <img src="../site/img/pregen.webp" alt="" width="40"> | `pregen` | Chunky | ワールドを事前生成。一時停止、再開、再起動後の続行が可能 | `/pregen start` `/pregen pause` `/pregen continue` (`/chunky`) |
 
 LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジェクトのものです。ここでは各プラグインの役割を示すためだけに挙げています。これらのプラグインは、それらのプロジェクトと関係がなく、公認も受けていません。
@@ -88,7 +103,7 @@ LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジ�
 
 ## インストール
 
-36 個のプラグインは WASM コンポーネント（`<id>.wasm`）で、Pumpkin のサンドボックスで動きます。`pregen` はネイティブライブラリ（`libpregen.so`、Linux x86-64）です。Pumpkin の WASM API ではチャンクの読み込みや生成ができないためです。
+51 個のプラグインは WASM コンポーネント（`<id>.wasm`）で、Pumpkin のサンドボックスで動きます。`pregen` はネイティブライブラリ（`libpregen.so`、Linux x86-64）です。Pumpkin の WASM API ではチャンクの読み込みや生成ができないためです。
 
 1. ファイルをサーバーの `plugins/` フォルダーに置きます。
 2. WASM プラグインには `pumpkin.toml` でサンドボックスの権限を与える必要があります。与えないと、起動のたびにコンソールで確認されます：
@@ -104,6 +119,7 @@ LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジ�
    |---|---|---|
    | `perms`, `discordlink`, `resourcepack`, `skins`, `imagemap` | `http.outbound`, `network.dns` | Web エディター、Discord、パックのハッシュ、Mojang のスキン、画像のダウンロード |
    | `worldmap`, `customitems`, `models` | `network.tcp.bind` | 内蔵の Web マップと、CustomItems と Models のリソースパック配信。この権限がないとプラグインはまったく読み込まれません |
+   | `voting` | `network.tcp.bind` | サイトと追加 TCP ポートの設定後に NuVotifier v2 の投票を受信します。初期状態では無効です。 |
 
 3. サーバーを再起動します。コンソールに各プラグインの `Loaded <id> (<version>)` が表示されます。
 
@@ -111,9 +127,11 @@ LuckPerms、WorldEdit、CoreProtect などの名前はそれぞれのプロジ�
 
 ネイティブの `pregen` は Pumpkin の特定の 1 リリースにリンクしています。使っている Pumpkin の tag 向けのビルドを使うか、`Cargo.toml` の tag を変えて自分でビルドしてください。WASM プラグインは新しい Pumpkin でも読み込めます。
 
-## 0.11.0 への更新
+## 0.12.0
 
-`plugins/data/` と `pumpkin.toml` をバックアップしてから、使用中のプラグインのファイルを差し替えてください。Basics、Market、Jobs など、残高やアイテムを共有するプラグインのバージョンを合わせてください。`pumpkin.toml.example` から必要な権限だけを既存の設定ファイルにコピーします。
+[新しい 15 個のプラグインのガイド（英語）](guide-0.12.md) に設定方法、権限、復旧方法、制限を記載しています。Vaults の内容はワールドのプレイヤーデータに保存されます。Voting と Redeem の報酬は初期状態では無効です。 への更新
+
+ワールドのプレイヤーデータ、`plugins/data/` と `pumpkin.toml` をバックアップしてから、使用中のプラグインのファイルを差し替えてください。Basics、Market、Jobs など、残高やアイテムを共有するプラグインのバージョンを合わせてください。`pumpkin.toml.example` から必要な権限だけを既存の設定ファイルにコピーします。
 
 TOML の再読み込みに失敗した場合は、現在の設定が維持されます。ファイルを修正してからもう一度読み込んでください。Login、Claims、Regions、Motd が保存データを読み込めないときは、該当ファイルを正常なバックアップから復元し、それぞれ `/auth reload`、`/claims reload`、`/rg reload`、`/maintenance reload` を実行します。ファイルを削除すると、アカウントや土地保護の情報が失われるおそれがあります。
 

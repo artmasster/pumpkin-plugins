@@ -844,11 +844,18 @@ pub(crate) fn load(context: &Arc<Context>) -> Result<(), String> {
         last_report: Instant::now(),
         last_save: Instant::now(),
     };
+    // A crash can leave the previous run's marker behind.
+    let status = st.path("status.json");
+    if let Err(e) = std::fs::remove_file(&status) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e.to_string());
+        }
+    }
     st.load_config()?;
     let resume = st.cfg.continue_on_restart;
     // The panel reads this to tell "loaded" from "installed, waiting for a restart"
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    crate::files::write_atomic(&st.path("status.json"), format!("{{\"version\":\"{VERSION}\",\"loaded_at\":{now}}}").as_bytes()).map_err(|e| e.to_string())?;
+    crate::files::write_atomic(&status, format!("{{\"version\":\"{VERSION}\",\"loaded_at\":{now}}}").as_bytes()).map_err(|e| e.to_string())?;
     *lock() = Some(st);
 
     for node in std::iter::once("pregen:command".to_owned()).chain(SUBS.iter().map(|s| format!("pregen:command.{s}"))) {
@@ -886,7 +893,10 @@ pub(crate) fn load(context: &Arc<Context>) -> Result<(), String> {
                 drive(server);
             }
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&status);
+            e.to_string()
+        })?;
     *DRIVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(driver);
     tracing::info!("Pregen {VERSION} loaded");
     Ok(())

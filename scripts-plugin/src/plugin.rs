@@ -45,8 +45,8 @@ use crate::value::{self, EntityRef, Item, Loc, PlayerRef, Value, to_text};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NS: &str = "scripts";
 const SOUNDS: &str = include_str!("sounds.txt");
-/// Commands whose text is a password: scripts never see them.
-const SECRET: [&str; 7] = ["login", "l", "register", "reg", "changepassword", "changepw", "unregister"];
+#[path = "../../common/src/private_commands.rs"]
+mod private_commands;
 
 /// Work that arrived while the engine was running (Pumpkin calls handlers from inside host calls).
 enum Pending {
@@ -1645,13 +1645,13 @@ impl EventHandler<PlayerChatEvent> for OnChat {
 /// `label` and the rest of a command line, or `None` for commands scripts must not see.
 fn split_command(line: &str) -> Option<(String, String)> {
     let line = line.trim().trim_start_matches('/');
-    let (label, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let (label, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let label = label.to_lowercase();
     let short = label.rsplit(':').next().unwrap_or(&label).to_owned();
-    if SECRET.contains(&short.as_str()) {
+    if private_commands::PRIVATE.contains(&short.as_str()) {
         return None;
     }
-    if matches!(short.as_str(), "auth" | "authme") && matches!(rest.split_whitespace().next().map(str::to_lowercase).as_deref(), Some("setpassword" | "register")) {
+    if matches!(short.as_str(), "auth" | "authme") && rest.split_whitespace().next().is_some_and(|s| private_commands::AUTH_PRIVATE.contains(&s.to_ascii_lowercase().as_str())) {
         return None;
     }
     (!label.is_empty()).then(|| (label, rest.trim().to_owned()))

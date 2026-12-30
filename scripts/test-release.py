@@ -77,7 +77,13 @@ class ReleaseTest(unittest.TestCase):
                 f"{base}/pumpkin.toml.example", f"{base}/SHA256SUMS",
             })
             parsed = tomllib.loads(zipped.read(f"{base}/pumpkin.toml.example").decode())
-            self.assertEqual(set(parsed["plugins"]["overrides"]), set(self.ids))
+            overrides = parsed["plugins"]["overrides"]
+            self.assertEqual(set(overrides), set(self.ids))
+            self.assertEqual({p: v["allowed_permissions"] for p, v in overrides.items()}, release["catalog"]())
+            self.assertEqual({p for p, v in overrides.items() if "network.tcp.bind" in v["allowed_permissions"]},
+                             {"worldmap", "customitems", "models", "voting"})
+            for p in ("playerwarps", "trade", "vaults", "redeem", "reports", "menus"):
+                self.assertEqual(overrides[p]["allowed_permissions"], ["fs.read.data", "fs.write.data"])
         raw = {p.name: p.read_bytes() for p in self.output.iterdir() if p.name != "SHA256SUMS"}
         self.assertEqual(release["checksums"](raw), (self.output / "SHA256SUMS").read_bytes())
         self.assertNotIn("voice.wasm", raw)

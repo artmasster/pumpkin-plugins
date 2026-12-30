@@ -1,0 +1,23 @@
+[package]
+name = "parkour"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Timed courses, ordered checkpoints and personal records"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+pumpkin-plugin-api.workspace = true
+mcsv-common.workspace = true
+
+[dev-dependencies]
+pumpkin-plugin-api.workspace = true
+mcsv-common.workspace = true

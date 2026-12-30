@@ -98,7 +98,7 @@ def main() -> int:
         r"Saving level|Joining \d+ threads|Flushing|schedule: waiting|Saving chunks|Report issues"
         r"|for community support|Donating|embedded|Loading minecraft|heavy development")
     print("\n".join(line[:260] for line in text.split("\n") if line.strip() and not noise.search(line)))
-    panicked = bool(re.search(r"panicked|wasm trap|failed to load plugin|error while executing at wasm", text, re.I))
+    panicked = bool(re.search(r"panicked|wasm trap|failed to (?:load|initialize) plugin|error while executing at wasm", text, re.I))
     clean_exit = "The server has stopped" in text and "All plugins unloaded successfully" in text
     unknown = "Unknown or incomplete command" in text
     print(f"--- panic={panicked} unknown_command={unknown} stop_sent={sent_stop} exited={not alive} "

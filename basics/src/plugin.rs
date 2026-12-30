@@ -1523,6 +1523,14 @@ impl Plugin for Basics {
             }
             None => st.key_of_name(name).ok_or("unknown player")?,
         };
+        if kind == "supports_receipts" {
+            return Ok(br#"{"ok":true,"support":1}"#.to_vec());
+        }
+        if kind == "travel" {
+            let d = st.players.get(&k).ok_or("unknown player")?;
+            let allowed = !d.frozen && !d.jailed(c::now_secs());
+            return Ok(serde_json::json!({ "ok": true, "allowed": allowed }).to_string().into_bytes());
+        }
         // `%basics_…%` for the Placeholders plugin: {"kind":"placeholder","params":"balance","player":"Alice"}
         if kind == "placeholder" {
             let d = st.players.get(&k).ok_or("unknown player")?;

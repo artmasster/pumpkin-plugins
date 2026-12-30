@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins，37 个适用于 PumpkinMC 的免费 Rust 插件。浮岛上的南瓜屋" width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="../site/og.jpg" alt="Pumpkin Plugins，52 个适用于 PumpkinMC 的免费 Rust 插件。浮岛上的南瓜屋" width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>
 
 <p align="center">
-  为 <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a>（用 Rust 编写的 Minecraft Java 服务器）制作的 37 个插件。
+  为 <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a>（用 Rust 编写的 Minecraft Java 服务器）制作的 52 个插件。
 </p>
 
 <p align="center">
@@ -78,6 +78,21 @@ Paper 和 Spigot 的 `.jar` 插件无法在 Pumpkin 上运行，因此这里的�
 | <img src="../site/img/pets.webp" alt="" width="40"> | `pets` | MyPet | 会跟随（距离太远时传送过来）的宠物，不会受伤，可以骑乘并用玩家按键操控，可以取名，还能穿上 Models 的模型 | `/pets` `/pets call` `/pets dismiss` `/pets name` |
 | <img src="../site/img/graves.webp" alt="" width="40"> | `graves` | GravesX | 死亡时 36 格物品、盔甲和副手物品进入死亡地点的坟墓；主人可原位取回全部物品，其他人在 `public-minutes` 后可以打开，`expire-minutes` 后坟墓消失 | `/graves` `/graves list all` `/graves tp` |
 | <img src="../site/img/veinminer.webp" alt="" width="40"> | `veinminer` | VeinMiner / TreeCapitator | 潜行并用正确的工具即可一次挖完整条矿脉或砍倒整棵树，最多 `max-blocks` 个；掉落物进背包，工具按方块消耗并在损坏前停止；跳过已被圈占的土地 | `/veinminer`（为自己开启或关闭） |
+| <img src="../site/img/waypoints.webp" alt="" width="40"> | `waypoints` | SetWaypoints | 保存私人坐标，查看方向和距离，邀请好友复制地点。 | `/wp set <name>` `/wp list` `/wp show <name>` `/wp track <name>` |
+| <img src="../site/img/playerwarps.webp" alt="" width="40"> | `playerwarps` | PlayerWarps | 让玩家发布和收藏传送点。仅前往已加载且安全的地点。 | `/pw set <name>` `/pw list` `/pw visit <name>` `/pw mine` |
+| <img src="../site/img/portals.webp" alt="" width="40"> | `portals` | AdvancedPortals | 用两个角点和一个出口创建步行传送门，防止循环传送。 | `/portal list` `/portal info <name>` `/portal pos1` `/portal pos2` |
+| <img src="../site/img/parkour.webp" alt="" width="40"> | `parkour` | Parkour | 设置计时跑酷赛道、按顺序通过的检查点和个人纪录。 | `/parkour list` `/parkour info <name>` `/parkour start <name>` `/parkour stop` |
+| <img src="../site/img/sleepvote.webp" alt="" width="40"> | `sleepvote` | Harbor/BetterSleeping | 主世界玩家投票跳过夜晚或停止降雨。 | `/sleepvote status` `/sleepvote night` `/sleepvote clear` `/sleepvote cancel` |
+| <img src="../site/img/polls.webp" alt="" width="40"> | `polls` | ServerPolls | 发起限时调查，每人一票，结束后显示结果。 | `/poll create 60 Next map? \| Forest \| Beach` `/poll status` `/poll vote 1` `/poll results` |
+| <img src="../site/img/reports.webp" alt="" width="40"> | `reports` | AdvancedReports | 提交和跟踪举报，管理员可接单、结案并查看历史。 | `/report <player> <reason>` `/report mine` `/reports list` `/reports take <id>` |
+| <img src="../site/img/chatgames.webp" alt="" width="40"> | `chatgames` | ChatGames | 在聊天中抢答算术题或输入单词，记录积分。 | `/chatgame status` `/chatgame answer <answer>` `/chatgame top` `/chatgame start math` |
+| <img src="../site/img/leaderboards.webp" alt="" width="40"> | `leaderboards` | ajLeaderboards | 按游戏时间、击杀和步行距离等六项原版统计排名。 | `/lb list` `/lb me` `/lb player <name>` `/lb top time` |
+| <img src="../site/img/menus.webp" alt="" width="40"> | `menus` | DeluxeMenus | 通过物品栏菜单访问 HTTPS 链接或以玩家自身权限执行允许的命令。 | `/menu` `/menu list` `/menu <name>` `/menu reload` |
+| <img src="../site/img/pvpcontrol.webp" alt="" width="40"> | `pvpcontrol` | PvPManager | 双方同意后才能直接攻击，战斗中锁定开关。 | `/pvp status` `/pvp on` `/pvp off` `/pvp status <player>` |
+| <img src="../site/img/trade.webp" alt="" width="40"> | `trade` | TradeSystem | 附近两人预览手中整组物品，双方确认后交换。 | `/trade <player>` `/trade accept` `/trade status` `/trade confirm <id>` |
+| <img src="../site/img/vaults.webp" alt="" width="40"> | `vaults` | PlayerVaultsX | 个人仓库默认 27 格，整组存入，按格号取出。 | `/vault deposit` `/pv list` `/pv deposit <slot>` `/pv withdraw <slot>` |
+| <img src="../site/img/redeem.webp" alt="" width="40"> | `redeem` | RedeemCodes | 设置兑换码的截止时间和总量、个人次数限制，发放积分或 Basics 货币。 | `/redeem <code>` `/redeem status` `/redeem claim` `/redeem reload` |
+| <img src="../site/img/voting.webp" alt="" width="40"> | `voting` | VotingPlugin/NuVotifier | 投票网站链接、NuVotifier v2 或控制台确认、排名及奖励。 | `/vote list` `/vote status` `/vote top` `/vote claim` |
 | <img src="../site/img/pregen.webp" alt="" width="40"> | `pregen` | Chunky | 预生成世界；可暂停、继续，重启后也能接着生成 | `/pregen start` `/pregen pause` `/pregen continue` (`/chunky`) |
 
 LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提及它们只是为了说明每个插件承担的工作。这些插件与上述项目没有关联，也未获得其认可。
@@ -88,7 +103,7 @@ LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提�
 
 ## 安装
 
-其中 36 个插件是 WASM 组件（`<id>.wasm`），在 Pumpkin 的沙箱中运行。`pregen` 是原生库（`libpregen.so`，Linux x86-64），因为 Pumpkin 的 WASM API 无法加载或生成区块。
+其中 51 个插件是 WASM 组件（`<id>.wasm`），在 Pumpkin 的沙箱中运行。`pregen` 是原生库（`libpregen.so`，Linux x86-64），因为 Pumpkin 的 WASM API 无法加载或生成区块。
 
 1. 把文件放进服务器的 `plugins/` 文件夹。
 2. WASM 插件需要在 `pumpkin.toml` 中授予沙箱权限，否则服务器每次启动都会在控制台询问：
@@ -104,6 +119,7 @@ LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提�
    |---|---|---|
    | `perms`, `discordlink`, `resourcepack`, `skins`, `imagemap` | `http.outbound`, `network.dns` | 网页编辑器、Discord、资源包哈希、Mojang 皮肤、下载图片 |
    | `worldmap`, `customitems`, `models` | `network.tcp.bind` | 内置网页地图，以及 CustomItems 和 Models 的资源包下载。没有这个权限插件根本不会被加载 |
+   | `voting` | `network.tcp.bind` | 配置站点和额外的 TCP 端口后接收 NuVotifier v2 投票。监听默认关闭。 |
 
 3. 重启服务器。控制台会为每个插件输出 `Loaded <id> (<version>)`。
 
@@ -111,9 +127,11 @@ LuckPerms、WorldEdit、CoreProtect 等名称属于各自的项目，这里提�
 
 原生的 `pregen` 只链接某一个确切的 Pumpkin 版本。请使用为你所运行的 Pumpkin tag 构建的文件，或在 `Cargo.toml` 中修改 tag 后自行构建。WASM 插件在更新的 Pumpkin 版本上仍可加载。
 
-## 升级到 0.11.0
+## 升级到 0.12.0
 
-请先备份 `plugins/data/` 和 `pumpkin.toml`，再替换已安装的插件文件。建议将 Basics、Market、Jobs 以及共享余额或物品的其他插件更新到同一版本。只将 `pumpkin.toml.example` 中需要的权限复制到现有配置文件中。
+[15 个新插件的使用指南（英文）](guide-0.12.md) 介绍了配置、权限、恢复方法和限制。Vaults 的仓库内容保存在世界的玩家数据中。Voting 和 Redeem 默认关闭奖励。
+
+请先备份 世界中的玩家数据、`plugins/data/` 和 `pumpkin.toml`，再替换已安装的插件文件。建议将 Basics、Market、Jobs 以及共享余额或物品的其他插件更新到同一版本。只将 `pumpkin.toml.example` 中需要的权限复制到现有配置文件中。
 
 如果重新加载 TOML 失败，原有设置会继续生效。请修复文件后再重新加载。如果 Login、Claims、Regions 或 Motd 提示无法读取已保存的数据，请从可用的备份恢复相应文件，然后分别使用 `/auth reload`、`/claims reload`、`/rg reload` 或 `/maintenance reload`。删除数据文件可能导致账号或领地保护信息丢失。
 

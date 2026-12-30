@@ -232,10 +232,8 @@ pub fn purge_age(words: &[String]) -> Option<u64> {
     timefmt::parse_duration(age)
 }
 
-/// Commands whose arguments are passwords: only the command name is kept.
-const SECRET: &[&str] = &["login", "l", "register", "reg", "changepassword", "changepw", "unregister"];
-/// `/auth <sub> …` (Login's admin command) subcommands that carry a password.
-const SECRET_ADMIN: &[&str] = &["setpassword", "register", "login", "changepassword", "changepw", "unregister"];
+#[path = "../../common/src/private_commands.rs"]
+mod private_commands;
 
 /// A command line as it may be written to the log. Pumpkin hands over `home x` for `/home x`
 /// and `/set stone` for `//set stone`; that leading slash is kept.
@@ -248,12 +246,12 @@ pub fn mask_command(command: &str) -> String {
     // `login:login` names the same command
     let name = first.rsplit(':').next().unwrap_or(first).to_ascii_lowercase();
     let rest = words.next();
-    if SECRET.contains(&name.as_str()) {
+    if private_commands::PRIVATE.contains(&name.as_str()) {
         return if rest.is_some() { format!("{slashes}{first} ***") } else { format!("{slashes}{first}") };
     }
     if matches!(name.as_str(), "auth" | "authme") {
         if let Some(sub) = rest {
-            if SECRET_ADMIN.contains(&sub.to_ascii_lowercase().as_str()) {
+            if private_commands::AUTH_PRIVATE.contains(&sub.to_ascii_lowercase().as_str()) {
                 return if words.next().is_some() { format!("{slashes}{first} {sub} ***") } else { format!("{slashes}{first} {sub}") };
             }
         }
@@ -356,6 +354,9 @@ mod tests {
 
     #[test]
     fn passwords_are_masked() {
+        assert_eq!(mask_command("reporTS close 5 case"), "reporTS ***");
+        assert_eq!(mask_command("reports:report Bob incident"), "reports:report ***");
+        assert_eq!(mask_command("/redeem gift"), "/redeem ***");
         assert_eq!(mask_command("login hunter2"), "login ***");
         assert_eq!(mask_command("/l hunter2"), "/l ***");
         assert_eq!(mask_command("LOGIN hunter2 extra"), "LOGIN ***");

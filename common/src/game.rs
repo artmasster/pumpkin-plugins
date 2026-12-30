@@ -334,7 +334,7 @@ pub fn sweep_near(entity: &Entity, ns: &str, reach: f64) {
 
 /// The outer IPC error means no instance is installed. A running plugin that cannot
 /// answer, including a busy handler, must never be mistaken for an absent one.
-fn protection(result: Result<Result<Vec<u8>, String>, ()>, flag: bool) -> bool {
+pub(crate) fn protection(result: Result<Result<Vec<u8>, String>, ()>, flag: bool) -> bool {
     let Ok(response) = result else { return true };
     let Ok(bytes) = response else { return false };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false };

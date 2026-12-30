@@ -970,10 +970,13 @@ pub fn parse_sudo(text: &str) -> Option<Sudo> {
     (!cmd.is_empty()).then(|| Sudo::Command(cmd.to_owned()))
 }
 
-/// Commands nobody may be made to run: Login's (they carry passwords) and /sudo itself.
+/// Avoid impersonating consent to trades, storage changes, reports or authentication.
 pub fn sudo_command_ok(command: &str) -> bool {
     let head = first_word(command.trim_start_matches('/'));
-    !head.is_empty() && head != "sudo" && head != "basics:sudo" && !RESERVED_ALIASES[..10].contains(&head.as_str())
+    let short = head.rsplit(':').next().unwrap_or_default();
+    !short.is_empty()
+        && !matches!(short, "sudo" | "trade" | "vault" | "vaults" | "pv" | "redeem" | "report" | "reports" | "pvp" | "pvpcontrol" | "poll" | "polls")
+        && !RESERVED_ALIASES[..10].contains(&short)
 }
 
 /// Compass point of an offset in blocks (north is -z); empty when on the same spot.
@@ -1359,7 +1362,7 @@ mod tests {
         assert_eq!(parse_sudo(" / "), None);
         assert!(sudo_command_ok("spawn"));
         assert!(sudo_command_ok("/pay Bob 5"));
-        for no in ["login pw", "/register a a", "L pw", "sudo Bob spawn", "auth x", "authme info a", ""] {
+        for no in ["login pw", "/register a a", "L pw", "sudo Bob spawn", "auth x", "authme info a", "trade accept", "vaults:pv withdraw 2", "reports file P x", "login:l test", ""] {
             assert!(!sudo_command_ok(no), "{no}");
         }
         assert!(sudo_command_ok("basics reload"));

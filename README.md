@@ -1,11 +1,11 @@
 <p align="center">
-  <a href="https://pk-plugin.mcsv.me/"><img src="site/og.jpg" alt="Pumpkin Plugins, 37 free Rust plugins for PumpkinMC. A glowing pumpkin house on a floating island." width="900"></a>
+  <a href="https://pk-plugin.mcsv.me/"><img src="site/og.jpg" alt="Pumpkin Plugins, 52 free Rust plugins for PumpkinMC. A glowing pumpkin house on a floating island." width="900"></a>
 </p>
 
 <h1 align="center">MCSV Pumpkin plugins</h1>
 
 <p align="center">
-  Thirty-seven plugins for <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a>, the Minecraft Java server written in Rust.
+  Fifty-two plugins for <a href="https://github.com/Pumpkin-MC/Pumpkin">Pumpkin</a>, the Minecraft Java server written in Rust.
 </p>
 
 <p align="center">
@@ -78,6 +78,21 @@ They are made by [MCSV](https://mcsv.me), a game server host, and run on its Pum
 | <img src="site/img/pets.webp" alt="" width="40"> | `pets` | MyPet | Pets that follow you (and warp when far), cannot be hurt, can be ridden with the keys the player presses, take a name and can wear a Models model | `/pets` `/pets call` `/pets dismiss` `/pets name` |
 | <img src="site/img/graves.webp" alt="" width="40"> | `graves` | GravesX | On death the 36 slots, armour and off hand go into a grave at the spot; the owner gets everything back in the same slots, others may open it after `public-minutes`, it goes after `expire-minutes` | `/graves` `/graves list all` `/graves tp` |
 | <img src="site/img/veinminer.webp" alt="" width="40"> | `veinminer` | VeinMiner / TreeCapitator | Crouch to mine a whole vein or fell a whole tree with the right tool, up to `max-blocks`; drops go into the inventory, the tool wears per block and stops before it breaks; claimed land is skipped | `/veinminer` (on or off for yourself) |
+| <img src="site/img/waypoints.webp" alt="" width="40"> | `waypoints` | SetWaypoints | Save private locations, follow a direction and distance indicator or invite a friend to copy a point. | `/wp set <name>` `/wp list` `/wp show <name>` `/wp track <name>` |
+| <img src="site/img/playerwarps.webp" alt="" width="40"> | `playerwarps` | PlayerWarps | Let players publish their own destinations, keep favourites and visit a checked landing spot. | `/pw set <name>` `/pw list` `/pw visit <name>` `/pw mine` |
+| <img src="site/img/portals.webp" alt="" width="40"> | `portals` | AdvancedPortals | Build walk-through gates with checked exits and a delay to prevent teleport loops. | `/portal list` `/portal info <name>` `/portal pos1` `/portal pos2` |
+| <img src="site/img/parkour.webp" alt="" width="40"> | `parkour` | Parkour | Build timed courses with ordered checkpoints, personal bests and a leaderboard for each course. | `/parkour list` `/parkour info <name>` `/parkour start <name>` `/parkour stop` |
+| <img src="site/img/sleepvote.webp" alt="" width="40"> | `sleepvote` | Harbor/BetterSleeping | Vote to skip night or clear bad weather. Only eligible non-spectators in the overworld count. | `/sleepvote status` `/sleepvote night` `/sleepvote clear` `/sleepvote cancel` |
+| <img src="site/img/polls.webp" alt="" width="40"> | `polls` | ServerPolls | Run timed multiple-choice polls. Each player gets one ballot. Totals appear after the poll closes. | `/poll create 60 Next map? \| Forest \| Beach` `/poll status` `/poll vote 1` `/poll results` |
+| <img src="site/img/reports.webp" alt="" width="40"> | `reports` | AdvancedReports | Send reports to staff and track your own tickets. Staff can take, resolve and review cases. | `/report <player> <reason>` `/report mine` `/reports list` `/reports take <id>` |
+| <img src="site/img/chatgames.webp" alt="" width="40"> | `chatgames` | ChatGames | Host maths and word games in chat. The first correct answer wins a point on the persistent scoreboard. | `/chatgame status` `/chatgame answer <answer>` `/chatgame top` `/chatgame start math` |
+| <img src="site/img/leaderboards.webp" alt="" width="40"> | `leaderboards` | ajLeaderboards | Rank players by play time, mob and player kills, deaths, jumps and distance walked. | `/lb list` `/lb me` `/lb player <name>` `/lb top time` |
+| <img src="site/img/menus.webp" alt="" width="40"> | `menus` | DeluxeMenus | Design inventory menus with clickable HTTPS links and shortcuts that run with the clicking player’s permissions. | `/menu` `/menu list` `/menu <name>` `/menu reload` |
+| <img src="site/img/pvpcontrol.webp" alt="" width="40"> | `pvpcontrol` | PvPManager | Require both players to opt into direct PvP hits. Lock changes while they are in combat. | `/pvp status` `/pvp on` `/pvp off` `/pvp status <player>` |
+| <img src="site/img/trade.webp" alt="" width="40"> | `trade` | TradeSystem | Swap held stacks with a nearby player. Both players preview and confirm the deal. A changed offer cancels it. | `/trade <player>` `/trade accept` `/trade status` `/trade confirm <id>` |
+| <img src="site/img/vaults.webp" alt="" width="40"> | `vaults` | PlayerVaultsX | Store whole stacks in a personal vault with 27 slots by default. Withdraw by slot number. | `/vault deposit` `/pv list` `/pv deposit <slot>` `/pv withdraw <slot>` |
+| <img src="site/img/redeem.webp" alt="" width="40"> | `redeem` | RedeemCodes | Run reward campaigns with expiry dates, global limits and per-player quotas. Award points or optional Basics money. | `/redeem <code>` `/redeem status` `/redeem claim` `/redeem reload` |
+| <img src="site/img/voting.webp" alt="" width="40"> | `voting` | VotingPlugin/NuVotifier | Share voting links, count votes confirmed by NuVotifier v2 or the console, and track rankings and rewards. | `/vote list` `/vote status` `/vote top` `/vote claim` |
 | <img src="site/img/pregen.webp" alt="" width="40"> | `pregen` | Chunky | Pre-generates the world; pause, continue, and resume after a restart | `/pregen start` `/pregen pause` `/pregen continue` (`/chunky`) |
 
 Names such as LuckPerms, WorldEdit or CoreProtect belong to their own projects. They are named here only to say which job each plugin does. These plugins are not affiliated with or endorsed by those projects.
@@ -88,7 +103,7 @@ Names such as LuckPerms, WorldEdit or CoreProtect belong to their own projects. 
 
 ## Install
 
-Thirty-six plugins are WASM components (`<id>.wasm`) and run in Pumpkin's sandbox. `pregen` is a native library (`libpregen.so`, Linux x86-64) because Pumpkin's WASM API cannot load or generate chunks.
+Fifty-one plugins are WASM components (`<id>.wasm`) and run in Pumpkin's sandbox. `pregen` is a native library (`libpregen.so`, Linux x86-64) because Pumpkin's WASM API cannot load or generate chunks.
 
 1. Put the file in the server's `plugins/` folder.
 2. A WASM plugin needs its sandbox permissions granted in `pumpkin.toml`, or the server asks on the console at every start:
@@ -104,6 +119,7 @@ Thirty-six plugins are WASM components (`<id>.wasm`) and run in Pumpkin's sandbo
    |---|---|---|
    | `perms`, `discordlink`, `resourcepack`, `skins`, `imagemap` | `http.outbound`, `network.dns` | Web editor, Discord, pack hashes, Mojang skins, image downloads |
    | `worldmap`, `customitems`, `models` | `network.tcp.bind` | The built-in web map, and the resource pack download of CustomItems and Models. Without it the plugin is not loaded at all |
+   | `voting` | `network.tcp.bind` | Receive NuVotifier v2 votes after you configure a site and an additional TCP port. The listener is off by default. |
 
 3. Restart the server. The console prints `Loaded <id> (<version>)` for each plugin.
 
@@ -111,9 +127,11 @@ Each plugin keeps its settings and data in `plugins/data/<id>/` and writes a `co
 
 The native `pregen` build links one exact Pumpkin release. Use the build made for the Pumpkin tag you run, or build it yourself after changing the tag in `Cargo.toml`. WASM plugins keep loading on newer Pumpkin releases.
 
-## Upgrading to 0.11.0
+## Upgrading to 0.12.0
 
-Back up `plugins/data/` and `pumpkin.toml` before updating. Replace the files for the plugins you use, keeping Basics, Market, Jobs and the other plugins that use shared items or balances on the same release. Copy only the required permission entries from `pumpkin.toml.example` into your existing file.
+[Using the 15 new plugins](docs/guide-0.12.md) covers setup, permissions, recovery and limits. Vaults stores items in world player data. Voting and Redeem start with payouts disabled.
+
+Back up world player data, `plugins/data/` and `pumpkin.toml` before updating. Replace the files for the plugins you use, keeping Basics, Market, Jobs and the other plugins that use shared items or balances on the same release. Copy only the required permission entries from `pumpkin.toml.example` into your existing file.
 
 An invalid TOML file leaves the current settings active on reload. Correct the file and repeat the reload command. If Login, Claims, Regions or Motd reports unreadable saved data, restore that file from a known good backup, then use `/auth reload`, `/claims reload`, `/rg reload` or `/maintenance reload` respectively. Deleting saved data can reset accounts or land protection.
 
